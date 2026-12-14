@@ -37,7 +37,12 @@ PAGES = {**{p: "index.html" for p in DASHBOARD},
 STATIC = {"/data.js": ("data.js", "text/javascript; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
           "/icon-192.png": ("icon-192.png", "image/png"),
-          "/icon-512.png": ("icon-512.png", "image/png")}
+          "/icon-512.png": ("icon-512.png", "image/png"),
+          # the custom look: one stylesheet over the pages' own, and its fonts (SIL OFL, web/fonts/OFL.txt)
+          "/theme.css": ("theme.css", "text/css; charset=utf-8"),
+          **{f"/fonts/{n}.woff2": (f"fonts/{n}.woff2", "font/woff2")
+             for n in ("barlow-400", "barlow-500", "barlow-600", "barlow-700",
+                       "barlowcond-500", "barlowcond-600", "barlowcond-700", "barlowcond-800")}}
 
 
 def client_config() -> dict:
@@ -68,7 +73,7 @@ class Handler(webguard.Guard, BaseHTTPRequestHandler):
         if path in STATIC:
             name, ctype = STATIC[path]
             # the data layer changes with the pages: never held back by a cache
-            cache = "no-cache, no-store, must-revalidate" if name.endswith(".js") else "public, max-age=3600"
+            cache = "no-cache, no-store, must-revalidate" if name.endswith((".js", ".css")) else "public, max-age=3600"
             return self._send((WEB / name).read_bytes(), ctype, cache=cache)
         if path == "/config":
             return self._send(json.dumps(client_config()).encode(), "application/json")

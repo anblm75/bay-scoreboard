@@ -7,7 +7,7 @@
 <!-- Installable as an app (no browser bars) — see api.py manifest/icon routes -->
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png">
-<meta name="theme-color" content="#0d1117">
+<meta name="theme-color" content="#050d1f">
 <meta name="mobile-web-app-capable" content="yes">
 <style>
 /* ── Tokens ── */
@@ -922,6 +922,7 @@ td.nassau-back { border-left: 2px solid var(--accent-dim) !important; }
   background: var(--surface2); padding: 2px 6px; border-radius: 4px;
 }
 </style>
+<link rel="stylesheet" href="/theme.css">
 </head>
 <body>
 
@@ -1747,7 +1748,7 @@ function renderTvPanel(d, live) {
           + '<span class="tv-pos">' + (played ? i + 1 : '') + '</span>'
           + '<span class="tv-name">' + e.name + (e.sub ? '<span class="tv-sub2"> ' + e.sub + '</span>' : '') + '</span>'
           + '<span class="tv-total">' + (played ? e.total : '\u2014') + '</span>'
-          + '<span class="tv-topar" style="color:' + col2 + '">' + topar + '</span></div>';
+          + '<span class="tv-topar ' + (!played ? '' : e.topar < 0 ? 'under' : e.topar > 0 ? 'over' : 'even') + '" style="color:' + col2 + '">' + topar + '</span></div>';
   });
   html += '</div>';
 
