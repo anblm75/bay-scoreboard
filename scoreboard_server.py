@@ -39,8 +39,10 @@ STATIC = {"/data.js": ("data.js", "text/javascript; charset=utf-8"),
           "/icon-192.png": ("icon-192.png", "image/png"),
           "/icon-512.png": ("icon-512.png", "image/png"),
           # the custom look: one stylesheet over the pages' own, and its fonts (SIL OFL, web/fonts/OFL-*.txt).
-          # theme.css is the one in use; theme-broadcast.css is the other look, kept to switch to.
+          # theme.css is the one in use; the others are spare looks, kept to switch to.
           "/theme.css": ("theme.css", "text/css; charset=utf-8"),
+          "/theme-clubhouse.css": ("theme-clubhouse.css", "text/css; charset=utf-8"),
+          "/fonts/lexend.woff2": ("fonts/lexend.woff2", "font/woff2"),
           "/theme-broadcast.css": ("theme-broadcast.css", "text/css; charset=utf-8"),
           "/fonts/playfair.woff2": ("fonts/playfair.woff2", "font/woff2"),
           **{f"/fonts/{n}.woff2": (f"fonts/{n}.woff2", "font/woff2")
