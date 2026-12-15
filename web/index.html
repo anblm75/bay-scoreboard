@@ -757,6 +757,32 @@ td.nassau-back { border-left: 2px solid var(--accent-dim) !important; }
 #tv-overlay.wide.board #tv-frame, #tv-overlay.wide.board #tv-video {
   left: max(340px, 25vw); width: calc(100vw - max(340px, 25vw));
 }
+/* The swing camera's newest swing, popped up over the picture in slow motion for
+   [replay] tv_seconds (swingcam_server.py). A tap hides it. Its corner: [replay] tv_corner. */
+#tv-replay {
+  position: fixed; z-index: 1002; display: none;
+  height: 46vh; max-width: 46vw; aspect-ratio: var(--replay-ar, 4 / 3);
+  background: #000; border-radius: 14px; overflow: hidden;
+  border: 2px solid rgba(255,255,255,0.35); box-shadow: 0 10px 40px rgba(0,0,0,0.55);
+  cursor: pointer;
+}
+#tv-replay.show { display: block; }
+#tv-replay.bottom-right { right: 18px; bottom: 18px; }
+#tv-replay.top-right    { right: 18px; top: 18px; }
+#tv-replay.bottom-left  { left: 18px; bottom: 18px; }
+#tv-replay.top-left     { left: 18px; top: 18px; }
+/* beside the scoreboard column, the left corners start where the picture does */
+#tv-overlay:not(.wide) #tv-replay.bottom-left, #tv-overlay:not(.wide) #tv-replay.top-left {
+  left: calc(max(340px, calc(100vw - 100vh * var(--tv-ar, 4 / 3))) + 18px);
+}
+#tv-overlay.wide.board #tv-replay.bottom-left, #tv-overlay.wide.board #tv-replay.top-left { left: calc(max(340px, 25vw) + 18px); }
+#tv-replay video { width: 100%; height: 100%; object-fit: contain; display: block; }
+#tv-replay .cap { position: absolute; left: 0; right: 0; top: 0; padding: 8px 12px;
+  background: linear-gradient(180deg, rgba(0,0,0,0.75), transparent); color: #fff;
+  font-size: 19px; font-weight: 700; display: flex; justify-content: space-between; gap: 10px; }
+#tv-replay .cap span:last-child { color: #f5c95c; font-weight: 600; font-size: 15px; white-space: nowrap; }
+#tv-replay .stats { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 12px; font-size: 15px;
+  background: linear-gradient(0deg, rgba(0,0,0,0.75), transparent); color: #e8f0ea; }
 .tv-head { text-align: center; flex-shrink: 0; }
 .tv-course { font-size: 26px; font-weight: 700; color: #fff; letter-spacing: .01em; }
 .tv-sub { font-family: var(--mono); font-size: 13px; color: #9fb0a6; margin-top: 4px;
@@ -936,6 +962,11 @@ td.nassau-back { border-left: 2px solid var(--accent-dim) !important; }
   <button id="tv-board-btn" class="tv-corner-btn" onclick="toggleTvBoard()" title="Show or hide the scoreboard">▤</button>
   <img id="tv-frame" src="" alt="" style="display:none" onload="tvApplyShape()">
   <video id="tv-video" muted autoplay playsinline style="display:none" onresize="tvApplyShape()"></video>
+  <div id="tv-replay" class="bottom-right" onclick="hideTvReplay()" title="Tap to hide">
+    <video muted playsinline loop preload="auto"></video>
+    <div class="cap"><span></span><span>Slow motion</span></div>
+    <div class="stats"></div>
+  </div>
   <div id="tv-lb-col">
     <div id="tv-lb-inner" style="display:flex;flex-direction:column;gap:10px">
       <div style="color:#444;font-size:13px;text-align:center">Loading…</div>
@@ -980,6 +1011,7 @@ td.nassau-back { border-left: 2px solid var(--accent-dim) !important; }
     <a class="tab-btn" data-tab="history" href="/history" target="gspro-history" style="text-decoration:none">History</a>
     <a class="tab-btn" data-tab="tv"      href="/tv"      target="bay-tv"      style="text-decoration:none">TV ↗</a>
     <a class="tab-btn" data-tab="ops"     href="/ops"     target="bay-ops"     style="text-decoration:none">Ops<span id="ops-pip" class="ops-pip"></span></a>
+    <a class="tab-btn" href="/replay" target="bay-replay" style="text-decoration:none">Replay ↗</a>
     <a class="tab-btn" id="floor-link" href="#" target="bay-floor" rel="noopener" style="text-decoration:none">Floor ↗</a>
     <a class="tab-btn" href="/verify" target="gspro-verify" rel="noopener" style="text-decoration:none">Verify ↗</a>
     <button class="tab-btn" id="fs-toggle" onclick="toggleFullscreen()" title="Full screen (double-tap the TV view to toggle)">⛶ Full screen</button>
@@ -1129,6 +1161,7 @@ const ready = fetch('/config', { cache: 'no-store' })
     OPS_BASE = `${location.protocol}//${location.hostname}:${cfg.ports.ops}`;
     TV_BASE = `${location.protocol}//${location.hostname}:${cfg.ports.tv}`;
     loadTvCodec();
+    startTvReplay(cfg);
     const link = document.getElementById('ops-panel-link');
     if (link) link.href = OPS_BASE + '/';
   })
@@ -1273,8 +1306,66 @@ function switchTab(name, btn) {
   } else {
     overlay.classList.remove('active');
     stopTvVideo();
+    if (tvReplay.shownId) hideTvReplay();
     _tvRunning = false;
   }
+}
+
+// ── Swing replay on the TV ──
+// The swing camera (swingcam_server.py, ports.swingcam) saves a clip of each swing. While the
+// TV tab is open, each new one pops up over the picture, looping in slow motion, for
+// [replay] tv_seconds; a tap hides it. The full player is /replay.
+let tvReplay = { base: null, seen: undefined, version: -1, timer: null, hideAt: 0, speed: 0.25, seconds: 30 };
+function startTvReplay(cfg) {
+  const r = cfg.replay || {};
+  if (!cfg.ports?.swingcam || r.show_on_tv === false) return;
+  tvReplay.base = `${location.protocol}//${location.hostname}:${cfg.ports.swingcam}`;
+  tvReplay.speed = r.speed || 0.25;
+  tvReplay.seconds = r.tv_seconds || 30;
+  const box = document.getElementById('tv-replay');
+  box.className = r.tv_corner || 'bottom-right';
+  pollTvReplay();
+}
+async function pollTvReplay() {
+  try {
+    const r = await fetch(tvReplay.base + '/api/status', { cache: 'no-store' });
+    const s = await r.json(), c = s.latest;
+    if (tvReplay.seen === undefined) tvReplay.seen = c?.id ?? null;   // what was there before: not news
+    else if (c && c.status === 'ready' && c.id !== tvReplay.seen && Date.now() / 1000 - c.impact_at < 60) {
+      tvReplay.seen = c.id;
+      if (activeTab === 'tv') showTvReplay(c);
+    } else if (c && c.id === tvReplay.shownId) {
+      tvReplayCaption(c);                                              // GSPro's shot named it
+    }
+  } catch (e) { /* the swing camera is not running: nothing to show */ }
+  if (tvReplay.hideAt && Date.now() > tvReplay.hideAt) hideTvReplay();
+  setTimeout(pollTvReplay, activeTab === 'tv' ? 1000 : 5000);
+}
+function tvReplayCaption(c) {
+  const box = document.getElementById('tv-replay'), s = c.shot;
+  const who = s ? [s.player_name, s.club].filter(Boolean).join(' · ') : 'Swing';
+  box.querySelector('.cap span').textContent = who;
+  const bits = [];
+  if (s?.ball_speed_mph != null) bits.push(`${Math.round(s.ball_speed_mph)} mph ball`);
+  if (s?.carry_yd != null) bits.push(`${Math.round(s.carry_yd)} yd carry`);
+  if (s?.club_path_deg != null) bits.push(`path ${s.club_path_deg > 0 ? '+' : ''}${s.club_path_deg.toFixed(1)}°`);
+  box.querySelector('.stats').textContent = bits.join(' · ');
+}
+function showTvReplay(c) {
+  const box = document.getElementById('tv-replay'), v = box.querySelector('video');
+  tvReplay.shownId = c.id;
+  if (c.width && c.height) box.style.setProperty('--replay-ar', `${c.width} / ${c.height}`);
+  tvReplayCaption(c);
+  v.src = `${tvReplay.base}/clips/${c.id}/clip.mp4`;
+  v.onloadedmetadata = () => { v.defaultPlaybackRate = v.playbackRate = tvReplay.speed; v.play().catch(() => {}); };
+  box.classList.add('show');
+  tvReplay.hideAt = Date.now() + tvReplay.seconds * 1000;
+}
+function hideTvReplay() {
+  const box = document.getElementById('tv-replay'), v = box.querySelector('video');
+  box.classList.remove('show');
+  v.pause(); v.removeAttribute('src'); v.load();
+  tvReplay.hideAt = 0; tvReplay.shownId = null;
 }
 
 // ── Ops tab ──

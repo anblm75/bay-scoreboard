@@ -24,10 +24,49 @@ python -m unittest discover -s tests -t .
 |---|---|
 | `/`, `/scoreboard`, `/shots`, `/history`, `/tv`, `/ops` | the dashboard: one page, one URL per tab, so reloads keep the tab, Back works and a display can bookmark `/tv` |
 | `/verify` | shot check; `/league` | embedded standings (`[league] embed_url`) |
+| `/replay` | the swing camera's slow-motion replays (`swingcam_server.py`, below) |
 | `/manifest.webmanifest`, `/icon-*.png` | installable as an app (no browser bars, Wake Lock on TV displays) |
 | `/config` | the ports the pages talk to (bay-api, bay-capture, Ops, bay-tv, bay-floor) and the league page |
 | `/data.js` | the dashboard's data layer over `/v1` |
 | `/health` | that it is up |
+
+## Swing camera (slow-motion replays)
+
+A USB high-speed camera (a UVC webcam sending MJPEG, e.g. a 1200p / 120 fps global-shutter
+one) down the line behind the golfer: about 8 to 10 feet back, in line with the target, at hand
+height. `swingcam_server.py` (port 7487) keeps the last 20 seconds of its frames in memory and
+saves a clip of every swing:
+
+- **A swing:** a short, sharp burst of movement in front of the camera. The clip runs from 2 s
+  before its peak (impact) to 1.5 s after, and is ready about 2 seconds after the swing.
+- **GSPro's shot:** bay-api's event stream announces it once the ball stops. It names the swing
+  clip it belongs to (player, hole, club, ball speed, carry, club path). If the camera missed
+  the swing, the clip is cut from the buffer at the moment GSPro says the ball was hit. A swing
+  no shot claims is a practice swing. `[swingcam] trigger` chooses (`both`, `motion`, `shots`).
+- **Save last swing** (on `/replay`) saves the last few seconds by hand.
+
+Where the clips show:
+
+- **The TV tab:** each new swing pops up over the picture's corner, looping at ¼ speed, for 30 s
+  (a tap hides it). `[replay]` sets the speed, the time, the corner, or turns it off.
+- **`/replay`** (the Replay ↗ tab): the player, for the iPad or a second screen. Frame by frame,
+  ⅛ to real speed, a jump to impact, the shot's numbers, and the recent swings.
+  `/replay?tv` is the same newest swing filling a screen with no buttons.
+- **Live view** on `/replay` shows the camera live, to aim it, with a movement meter for setting
+  `motion_threshold`.
+
+```
+winget install Gyan.FFmpeg                 # ffmpeg does the camera and the encoding
+python swingcam_server.py --list-cameras   # the camera's name, sizes and frame rates
+python swingcam_server.py                  # http://<this PC>:7487/
+python swingcam_server.py --demo           # a made-up camera and made-up shots, no hardware
+```
+
+Set `[swingcam] camera` (and `video_size`, `framerate`, `rotate`) in config.toml. The clips are
+in `local/swingcam/`, the newest 200 kept. 20 s at 1920x1200 and 120 fps holds about 400 MB of
+memory; lower `buffer_seconds` if that is too much (it must outlast a drive's flight and roll).
+With an NVIDIA card, `encode = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]` takes the
+encoding off the CPU. bay-ops does not start it yet: add it to its `[services.external]`.
 
 ## The TV tab's layout
 

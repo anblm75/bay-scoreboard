@@ -11,6 +11,7 @@ the page where each is.
     /  /scoreboard  /shots  /history  /tv  /ops    the dashboard (one page, one URL per tab)
     /verify                                        mark each shot right or wrong against GSPro
     /league                                        an embedded standings page ([league] embed_url)
+    /replay                                        the swing camera's slow-motion replays (swingcam_server.py)
     /manifest.webmanifest, /icon-*.png             installable as an app
     /config   the ports and settings the pages need     /health
 
@@ -33,7 +34,8 @@ WEB = Path(__file__).resolve().parent / "web"
 DASHBOARD = ("/", "/index.html", "/scoreboard", "/shots", "/history", "/tv", "/ops")
 PAGES = {**{p: "index.html" for p in DASHBOARD},
          "/verify": "verify.html", "/verify.html": "verify.html",
-         "/league": "league.html", "/league.html": "league.html"}
+         "/league": "league.html", "/league.html": "league.html",
+         "/replay": "replay.html", "/replay.html": "replay.html"}
 STATIC = {"/data.js": ("data.js", "text/javascript; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
           "/icon-192.png": ("icon-192.png", "image/png"),
@@ -54,8 +56,12 @@ def client_config() -> dict:
     """The ports of everything the pages talk to, and the league page. Nothing secret:
     every device on the LAN can read it."""
     return {"ports": {"api": cfg.get("api.port"), "data": cfg.get("datacollect.port"),
-                      "ops": cfg.get("ops.port"), "tv": cfg.get("tv.port"), "floor": cfg.get("floor.port")},
-            "league": {"embed_url": cfg.get("league.embed_url", "")}}
+                      "ops": cfg.get("ops.port"), "tv": cfg.get("tv.port"), "floor": cfg.get("floor.port"),
+                      "swingcam": cfg.get("swingcam.port", 7487)},
+            "league": {"embed_url": cfg.get("league.embed_url", "")},
+            "replay": {"speed": cfg.get("replay.speed", 0.25), "show_on_tv": cfg.get("replay.show_on_tv", True),
+                       "tv_seconds": cfg.get("replay.tv_seconds", 30),
+                       "tv_corner": cfg.get("replay.tv_corner", "bottom-right")}}
 
 
 class Handler(webguard.Guard, BaseHTTPRequestHandler):

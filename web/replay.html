@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Swing replay</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<!-- The swing camera's slow-motion replays. The clips come from swingcam_server.py (its port
+     from /config). /replay?tv: the TV's view, the newest swing filling the screen, no buttons. -->
+<style>
+* { box-sizing: border-box; }
+:root {
+  --bg: #123a2b; --surface: #19493a; --border: #2a6451; --text: #f7faf6; --text2: #bfd6c9;
+  --paper: #ffffff; --ink: #163a2c; --ink2: #4d6b5d; --accent: #f5c95c; --green: #1f7a52;
+  --red: #d0342c; --radius: 12px; --sans: 'Lexend', 'Segoe UI', system-ui, sans-serif;
+}
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-tap-highlight-color: transparent; }
+button { font: inherit; cursor: pointer; }
+
+.top { display: flex; align-items: center; gap: 12px; padding: 12px 18px; background: #0f3225;
+       box-shadow: 0 4px 18px rgba(0,0,0,.25); flex-wrap: wrap; }
+.top h1 { font-size: 21px; font-weight: 700; margin: 0; letter-spacing: .01em; }
+.top .back { color: var(--text2); text-decoration: none; font-size: 15px; }
+.spacer { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+        background: rgba(255,255,255,.08); font-size: 14px; color: var(--text2); }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #8a9a92; }
+.dot.ok { background: #4ae884; } .dot.bad { background: #ff6f5e; } .dot.wait { background: var(--accent); }
+.btn { border: none; border-radius: 10px; padding: 10px 16px; font-size: 15px; font-weight: 600;
+       background: rgba(255,255,255,.10); color: var(--text); }
+.btn:hover { background: rgba(255,255,255,.16); }
+.btn.on { background: var(--paper); color: var(--ink); }
+.btn.primary { background: var(--accent); color: #2b2205; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding: 16px;
+          height: calc(100% - 64px); }
+.stage { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.screen { position: relative; flex: 1; min-height: 240px; background: #000; border-radius: var(--radius);
+          overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.screen video, .screen img.live, .screen img.poster { max-width: 100%; max-height: 100%; width: 100%; height: 100%;
+          object-fit: contain; display: block; }
+.screen .tag { position: absolute; left: 14px; top: 14px; padding: 8px 14px; border-radius: 10px;
+               background: rgba(10,30,22,.78); font-size: 20px; font-weight: 700; max-width: calc(100% - 140px); }
+.screen .tag small { display: block; font-size: 13px; font-weight: 400; color: var(--text2); margin-top: 2px; }
+.screen .speed { position: absolute; right: 14px; top: 14px; padding: 6px 12px; border-radius: 10px;
+                 background: rgba(10,30,22,.78); font-size: 16px; font-weight: 600; color: var(--accent); }
+.screen .note { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+                justify-content: center; gap: 8px; text-align: center; padding: 24px; color: var(--text2);
+                font-size: 18px; }
+.screen .note b { color: var(--text); font-size: 24px; }
+.screen .saving { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); padding: 8px 16px;
+                  border-radius: 999px; background: rgba(245,201,92,.92); color: #2b2205; font-weight: 600; }
+.screen .meter { position: absolute; left: 14px; right: 14px; bottom: 14px; padding: 10px 14px; border-radius: 10px;
+                 background: rgba(10,30,22,.85); font-size: 14px; color: var(--text2); }
+.meter .bar { position: relative; height: 12px; border-radius: 6px; background: rgba(255,255,255,.12); margin-top: 8px; overflow: hidden; }
+.meter .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #4ae884; transition: width .15s; }
+.meter .line { position: absolute; top: -2px; bottom: -2px; width: 3px; background: var(--accent); left: 33.3%; }
+
+.chips { display: flex; gap: 10px; flex-wrap: wrap; }
+.chip { background: var(--paper); color: var(--ink); border-radius: 10px; padding: 8px 14px; min-width: 110px; }
+.chip .lab { font-size: 12px; color: var(--ink2); }
+.chip .val { font-size: 22px; font-weight: 700; }
+.chip .val small { font-size: 13px; font-weight: 500; color: var(--ink2); }
+
+.controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface);
+            border-radius: var(--radius); padding: 10px 12px; }
+.controls .btn { min-width: 52px; padding: 10px 12px; }
+.scrub { position: relative; flex: 1; min-width: 200px; height: 44px; display: flex; align-items: center; }
+.scrub input { width: 100%; margin: 0; accent-color: var(--accent); height: 30px; }
+.scrub .impact { position: absolute; top: 2px; width: 3px; height: 10px; background: var(--red); border-radius: 2px;
+                 pointer-events: none; transform: translateX(-1px); }
+.frame { font-size: 14px; color: var(--text2); min-width: 128px; text-align: right; font-variant-numeric: tabular-nums; }
+.speeds { display: flex; gap: 4px; }
+
+.list { background: var(--paper); color: var(--ink); border-radius: var(--radius); display: flex;
+        flex-direction: column; min-height: 0; overflow: hidden; }
+.list .head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px; }
+.list h2 { font-size: 17px; margin: 0; }
+.follow { font-size: 13px; color: var(--ink2); display: flex; align-items: center; gap: 6px; }
+.items { overflow-y: auto; padding: 4px 8px 12px; -webkit-overflow-scrolling: touch; }
+.item { display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 10px; cursor: pointer; }
+.item:hover { background: #eef5f0; }
+.item.sel { background: #dff1e7; }
+.item img { width: 64px; height: 48px; object-fit: cover; border-radius: 6px; background: #0b1f17; flex-shrink: 0; }
+.item .t { font-weight: 600; font-size: 15px; }
+.item .s { font-size: 13px; color: var(--ink2); }
+.items .empty { color: var(--ink2); font-size: 14px; padding: 12px 8px; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--paper); color: var(--ink);
+         padding: 10px 18px; border-radius: 999px; font-weight: 600; box-shadow: 0 6px 24px rgba(0,0,0,.3);
+         opacity: 0; transition: opacity .3s; pointer-events: none; }
+.toast.show { opacity: 1; }
+
+/* iPad upright, phones: the list goes under the picture */
+@media (max-width: 900px), (orientation: portrait) {
+  .layout { grid-template-columns: 1fr; height: auto; }
+  .screen { flex: none; aspect-ratio: 4 / 3; }
+  .list { max-height: 420px; }
+}
+
+/* The TV: the newest swing, as big as it goes, and its numbers */
+body.tv .top, body.tv .controls, body.tv .list { display: none; }
+body.tv .layout { grid-template-columns: 1fr; height: 100%; padding: 0; }
+body.tv .stage { gap: 0; position: relative; }
+body.tv .screen { border-radius: 0; }
+body.tv .screen .tag { font-size: 30px; padding: 12px 20px; }
+body.tv .screen .tag small { font-size: 18px; }
+body.tv .screen .speed { font-size: 22px; }
+body.tv .chips { position: absolute; left: 14px; bottom: 14px; }
+body.tv .chip .val { font-size: 30px; }
+</style>
+<link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+<div class="top">
+  <a class="back" href="/scoreboard">← Scoreboard</a>
+  <h1>Swing replay</h1>
+  <span class="pill" id="cam-pill"><span class="dot" id="cam-dot"></span><span id="cam-text">Connecting…</span></span>
+  <span class="spacer"></span>
+  <button class="btn" id="live-btn" onclick="toggleLive()" title="See the camera live, to aim it and check the swing detector">Live view</button>
+  <button class="btn" id="save-btn" onclick="saveNow()" title="Save the last few seconds now">Save last swing</button>
+  <button class="btn" onclick="toggleFullscreen()" title="Full screen">⛶</button>
+</div>
+
+<div class="layout">
+  <section class="stage">
+    <div class="screen" id="screen">
+      <video id="video" muted playsinline loop preload="auto"></video>
+      <img id="live" class="live" alt="" style="display:none">
+      <div class="tag" id="tag" style="display:none"></div>
+      <div class="speed" id="speed-badge" style="display:none"></div>
+      <div class="note" id="note"><b>No swings yet</b>Take a swing: it shows up here, in slow motion, a couple of seconds later.</div>
+      <div class="saving" id="saving" style="display:none">Saving swing…</div>
+      <div class="meter" id="meter" style="display:none">
+        Movement. A swing should push the bar well past the yellow line; standing still should not reach it.
+        <div class="bar"><div class="fill" id="meter-fill"></div><div class="line"></div></div>
+      </div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="controls" id="controls">
+      <button class="btn" onclick="step(-1)" title="Back one frame (←)">◀︎ 1</button>
+      <button class="btn" id="play-btn" onclick="togglePlay()" title="Play or pause (space)">❚❚</button>
+      <button class="btn" onclick="step(1)" title="Forward one frame (→)">1 ▶︎</button>
+      <button class="btn" onclick="toImpact()" title="Go to impact (I)">Impact</button>
+      <div class="scrub"><input type="range" id="scrub" min="0" max="1000" value="0"><div class="impact" id="impact-mark"></div></div>
+      <span class="frame" id="frame">–</span>
+      <div class="speeds" id="speeds"></div>
+    </div>
+  </section>
+
+  <aside class="list">
+    <div class="head">
+      <h2>Recent swings</h2>
+      <label class="follow"><input type="checkbox" id="follow" checked onchange="if (this.checked) showLatest()"> Show each new swing</label>
+    </div>
+    <div class="items" id="items"><div class="empty">None yet.</div></div>
+  </aside>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const TV = new URLSearchParams(location.search).has('tv');
+if (TV) document.body.classList.add('tv');
+const SPEEDS = [[0.125, '⅛'], [0.25, '¼'], [0.5, '½'], [1, '1×']];
+const $ = id => document.getElementById(id);
+const video = $('video');
+let SC = `${location.protocol}//${location.hostname}:7487`;
+let speed = 0.25, clips = [], current = null, version = -1, latestSeen = null, live = false, status = null;
+
+const ready = fetch('/config', { cache: 'no-store' }).then(r => r.json()).then(cfg => {
+  if (cfg.ports?.swingcam) SC = `${location.protocol}//${location.hostname}:${cfg.ports.swingcam}`;
+  if (cfg.replay?.speed) speed = cfg.replay.speed;
+}).catch(() => {});
+
+// ── what a clip is called ──
+function title(c) {
+  const s = c.shot;
+  if (s) return [s.player_name || (s.player != null ? `Player ${s.player + 1}` : 'Shot'),
+                 s.hole != null ? `Hole ${s.hole}` : null, s.club].filter(Boolean).join(' · ');
+  if (c.trigger === 'manual') return 'Saved clip';
+  return Date.now() / 1000 - c.impact_at > 20 ? 'Practice swing' : 'Swing';
+}
+function when(c) {
+  const d = new Date(c.impact_at * 1000), ago = Date.now() / 1000 - c.impact_at;
+  if (ago < 60) return 'just now';
+  if (ago < 3600) return `${Math.round(ago / 60)} min ago`;
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+function chips(c) {
+  const s = c?.shot || {}, out = [];
+  const add = (lab, v, unit) => v != null && out.push(`<div class="chip"><div class="lab">${lab}</div><div class="val">${v}<small> ${unit}</small></div></div>`);
+  add('Ball speed', s.ball_speed_mph != null ? Math.round(s.ball_speed_mph) : null, 'mph');
+  add('Carry', s.carry_yd != null ? Math.round(s.carry_yd) : null, 'yd');
+  add('Club speed', s.club_speed_mph != null ? Math.round(s.club_speed_mph) : null, 'mph');
+  add('Club path', s.club_path_deg != null ? (s.club_path_deg > 0 ? '+' : '') + s.club_path_deg.toFixed(1) : null, '°');
+  $('chips').innerHTML = out.join('');
+}
+const esc = t => String(t).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+
+// ── the list ──
+function renderList() {
+  const el = $('items');
+  if (!clips.length) { el.innerHTML = '<div class="empty">None yet.</div>'; return; }
+  el.innerHTML = clips.map(c => {
+    const s = c.shot || {};
+    const sub = [when(c), s.carry_yd != null ? `${Math.round(s.carry_yd)} yd carry` : null,
+                 c.status === 'encoding' ? 'saving…' : c.status === 'failed' ? 'not saved' : null].filter(Boolean).join(' · ');
+    return `<div class="item${current?.id === c.id ? ' sel' : ''}" onclick="pick('${c.id}')">
+      <img loading="lazy" src="${SC}/clips/${c.id}/poster.jpg" onerror="this.style.visibility='hidden'" alt="">
+      <div><div class="t">${esc(title(c))}</div><div class="s">${esc(sub)}</div></div></div>`;
+  }).join('');
+}
+function pick(id) {
+  const c = clips.find(x => x.id === id);
+  if (!c) return;
+  // picking an older swing stops the page jumping to each new one; picking the newest starts it again
+  $('follow').checked = clips[0]?.id === id;
+  if (live) toggleLive();
+  load(c);
+}
+
+// ── the player ──
+function load(c) {
+  const same = current?.id === c.id && current.status === c.status;
+  current = c;
+  $('note').style.display = 'none';
+  $('tag').style.display = '';
+  $('tag').innerHTML = esc(title(c)) + `<small>${esc(when(c))}</small>`;
+  chips(c);
+  $('saving').style.display = c.status === 'encoding' ? '' : 'none';
+  renderList();
+  if (same) return;
+  if (c.status !== 'ready') {
+    video.removeAttribute('src'); video.load();
+    video.poster = c.status === 'encoding' ? `${SC}/clips/${c.id}/poster.jpg` : '';
+    if (c.status === 'failed') { $('note').style.display = ''; $('note').innerHTML = `<b>That swing wasn't saved</b>${esc(c.error || '')}`; }
+    return;
+  }
+  video.poster = `${SC}/clips/${c.id}/poster.jpg`;
+  video.src = `${SC}/clips/${c.id}/clip.mp4`;
+  const mark = $('impact-mark');
+  mark.style.left = c.duration ? `${100 * c.impact_offset / c.duration}%` : '-10px';
+  video.onloadedmetadata = () => { setSpeed(speed); video.play().catch(() => {}); };
+}
+function setSpeed(v) {
+  speed = v;
+  video.defaultPlaybackRate = v;
+  video.playbackRate = v;
+  $('speed-badge').style.display = current ? '' : 'none';
+  $('speed-badge').textContent = v === 1 ? 'Real speed' : `${SPEEDS.find(s => s[0] === v)?.[1] || v} speed`;
+  $('speeds').innerHTML = SPEEDS.map(([s, l]) =>
+    `<button class="btn${s === v ? ' on' : ''}" onclick="setSpeed(${s})">${l}</button>`).join('');
+}
+function togglePlay() { video.paused ? video.play() : video.pause(); }
+function fps() { return current?.fps || 120; }
+function step(n) {
+  if (!current) return;
+  video.pause();
+  video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + n / fps()));
+}
+function toImpact() {
+  if (!current) return;
+  video.pause();
+  video.currentTime = current.impact_offset + 0.5 / fps();
+}
+function paintTime() {
+  const d = video.duration || current?.duration || 0, t = video.currentTime;
+  if (d && document.activeElement !== $('scrub')) $('scrub').value = Math.round(1000 * t / d);
+  if (current?.fps) {
+    const frame = Math.floor(t * current.fps + 0.001), rel = t - current.impact_offset;
+    $('frame').textContent = Math.abs(rel) < 0.5 / current.fps ? `Impact · frame ${frame + 1}`
+      : `${rel > 0 ? '+' : '−'}${Math.abs(rel).toFixed(3)} s · frame ${frame + 1}`;
+  }
+  $('play-btn').textContent = video.paused ? '▶︎' : '❚❚';
+}
+(function tick() { paintTime(); requestAnimationFrame(tick); })();
+$('scrub').addEventListener('input', e => {
+  video.pause();
+  if (video.duration) video.currentTime = video.duration * e.target.value / 1000;
+});
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
+  if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); step(e.shiftKey ? -10 : -1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); step(e.shiftKey ? 10 : 1); }
+  else if (e.key === 'i' || e.key === 'I') toImpact();
+});
+
+function showLatest() { if (clips[0]) load(clips[0]); }
+
+// ── the camera ──
+function paintStatus(s) {
+  const c = s.camera, dot = $('cam-dot');
+  if (c.state === 'running') {
+    dot.className = 'dot ok';
+    $('cam-text').textContent = `Camera on · ${Math.round(c.fps)} fps` + (c.width ? ` · ${c.width}×${c.height}` : '');
+  } else if (c.state === 'starting') {
+    dot.className = 'dot wait'; $('cam-text').textContent = 'Camera starting…';
+  } else {
+    dot.className = 'dot bad'; $('cam-text').textContent = 'Camera off';
+    $('cam-pill').title = c.error || '';
+  }
+  if (live) {
+    const t = s.motion.threshold || 4;
+    $('meter-fill').style.width = `${Math.min(100, 100 * s.motion.level / (3 * t))}%`;
+    $('meter-fill').style.background = s.motion.level >= t ? '#f5c95c' : '#4ae884';
+  }
+}
+async function poll() {
+  try {
+    const r = await fetch(`${SC}/api/status`, { cache: 'no-store' });
+    status = await r.json();
+    paintStatus(status);
+    if (status.version !== version) {
+      version = status.version;
+      clips = (await (await fetch(`${SC}/api/clips?limit=60`, { cache: 'no-store' })).json()).data;
+      const newest = clips[0];
+      if (newest && (TV || $('follow').checked) && !live && newest.id !== latestSeen) showLatest();
+      else if (current && !live) { const c = clips.find(x => x.id === current.id); if (c) load(c); }
+      if (newest) latestSeen = newest.id;
+      renderList();
+    }
+    if (!clips.length && !live) {
+      $('note').style.display = '';
+      $('note').innerHTML = status.camera.state === 'running'
+        ? '<b>No swings yet</b>Take a swing: it shows up here, in slow motion, a couple of seconds later.'
+        : `<b>The camera isn't on</b>${esc(status.camera.error || 'Waiting for it to start.')}`;
+    }
+  } catch (e) {
+    $('cam-dot').className = 'dot bad';
+    $('cam-text').textContent = 'Swing camera not running';
+    if (!clips.length) {
+      $('note').style.display = '';
+      $('note').innerHTML = '<b>The swing camera isn\'t running</b>Start it on the sim PC: python swingcam_server.py';
+    }
+  }
+  setTimeout(poll, live ? 400 : 1000);
+}
+
+function toggleLive() {
+  live = !live;
+  $('live-btn').classList.toggle('on', live);
+  const img = $('live');
+  $('controls').style.display = live ? 'none' : '';
+  $('speed-badge').style.visibility = live ? 'hidden' : '';
+  if (live) {
+    video.pause();
+    video.style.display = 'none';
+    const rot = status?.rotate || 0, flip = status?.mirror ? ' scaleX(-1)' : '';
+    img.style.transform = `rotate(${rot}deg)${flip}`;
+    img.src = `${SC}/live.mjpg?fps=15`;
+    img.style.display = '';
+    $('meter').style.display = '';
+    $('tag').style.display = ''; $('tag').innerHTML = 'Live<small>aim the camera; swings still save</small>';
+    $('note').style.display = 'none'; $('saving').style.display = 'none'; $('chips').innerHTML = '';
+  } else {
+    img.src = ''; img.style.display = 'none';
+    video.style.display = '';
+    $('meter').style.display = 'none';
+    if (current) { const c = current; current = null; load(c); } else $('tag').style.display = 'none';
+  }
+}
+
+async function saveNow() {
+  try {
+    const r = await fetch(`${SC}/api/capture`, { method: 'POST' });
+    toast(r.ok ? 'Saved. It will show up in a moment.' : 'The camera is not on.');
+    $('follow').checked = true;
+  } catch { toast('The swing camera is not running.'); }
+}
+function toast(text) {
+  const t = $('toast'); t.textContent = text; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600);
+}
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+setInterval(() => { if (clips.length) renderList(); }, 30000);   // "just now" -> "2 min ago"
+
+ready.then(() => { setSpeed(speed); poll(); });
+</script>
+</body>
+</html>
