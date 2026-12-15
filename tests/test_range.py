@@ -186,6 +186,7 @@ class Http(unittest.TestCase):
         self.assertIn(b"Floor", self.call("/floor").read())
         self.assertIn(b"swing camera", self.call("/range/tv").read())
         self.assertIn(b"RangeData", self.call("/range.js").read())
+        self.assertIn(b"Every shot", self.call("/range").read())
 
     def test_shots(self):
         out = json.loads(self.call("/range/shots").read())

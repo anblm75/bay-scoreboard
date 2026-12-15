@@ -1018,6 +1018,7 @@ td.nassau-back { border-left: 2px solid var(--accent-dim) !important; }
     <a class="tab-btn" data-tab="tv"      href="/tv"      target="bay-tv"      style="text-decoration:none">TV ↗</a>
     <a class="tab-btn" data-tab="ops"     href="/ops"     target="bay-ops"     style="text-decoration:none">Ops<span id="ops-pip" class="ops-pip"></span></a>
     <a class="tab-btn" href="/replay" target="bay-replay" style="text-decoration:none">Replay ↗</a>
+    <a class="tab-btn" href="/range?stay" target="bay-range" style="text-decoration:none">Range ↗</a>
     <button class="tab-btn" id="mode-btn" onclick="toggleMode()" title="Play: the round as always. Range: practice stats on the floor, the swing camera on the TV">Mode: Play</button>
     <a class="tab-btn" id="floor-link" href="#" target="bay-floor" rel="noopener" style="text-decoration:none">Floor ↗</a>
     <a class="tab-btn" href="/verify" target="gspro-verify" rel="noopener" style="text-decoration:none">Verify ↗</a>
@@ -1342,6 +1343,8 @@ function applyBayMode(m) {
   b.textContent = bayMode === 'range' ? 'Mode: Range' : 'Mode: Play';
   b.classList.toggle('mode-range', bayMode === 'range');
   showRangeTv();
+  // the Scoreboard tab turns into the range page while practising (it comes back in Play)
+  if (bayMode === 'range' && activeTab === 'scoreboard' && !new URLSearchParams(location.search).has('stay')) location.href = '/range';
 }
 RangeData.watchMode(applyBayMode);
 

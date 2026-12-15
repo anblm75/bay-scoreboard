@@ -26,6 +26,7 @@ python -m unittest discover -s tests -t .
 | `/verify` | shot check; `/league` | embedded standings (`[league] embed_url`) |
 | `/replay` | the swing camera's slow-motion replays (`swingcam_server.py`, below) |
 | `/floor` | the floor projection to cast, in either mode (Range practice, below) |
+| `/range` | the range session like the Scoreboard: the camera and every shot's numbers (the Scoreboard tab opens it in Range mode) |
 | `/range/tv` | the TV in Range mode: the swing camera and the session's numbers |
 | `/mode`, `/range/shots`, `/range/session`, `/floor/config` | the Play / Range switch and the range session (below) |
 | `/manifest.webmanifest`, `/icon-*.png` | installable as an app (no browser bars, Wake Lock on TV displays) |
@@ -83,6 +84,11 @@ own buttons (`POST /mode {"mode": "range"}`). The mode is kept over a restart.
     hitting area, its bars, the ball ring and the target line are bay-floor's own settings, so the
     box never moves between modes. A solid **foot alignment line** runs along the golfer's side
     (`[range.floor] foot_offset`, else bay-floor's `[floor.aids] foot_offset` below the ball).
+  - **The Scoreboard** (`/range`, for the iPad or any browser): the swing camera, the shot's full
+    numbers (carry, total, offline, roll, ball speed, launch, start line, spin, axis, height,
+    shape), averages and left-to-right spread by club, every shot in a table (tap one to see its
+    swing, at ⅛ to full speed), and where that club's balls landed. The Scoreboard tab goes there
+    by itself in Range mode and comes back in Play; `/range?stay` stays put.
   - **The TV tab** shows the swing camera big (the newest swing looping in slow motion, or the
     camera live with `[range.tv] idle = "live"`) with the last shot, the session by club and where
     that club's balls landed. Without the camera it says so and shows the numbers.
