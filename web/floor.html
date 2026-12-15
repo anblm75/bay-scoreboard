@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Floor</title>
+<!-- The floor projection to cast, in either mode (/mode, switched on the iPad's FLOOR tab or the
+     scoreboard's Range button):
+       Play   bay-floor's own page, unchanged: it runs in the hidden frame and its picture is copied here
+       Range  the practice floor: the same hitting area and aids from bay-floor's settings, a foot
+              alignment line, the last shot and the club's averages
+     Like bay-floor's page, the 1920x1080 canvas is fed to a <video>: cast this tab, then Go
+     fullscreen. Switching modes changes the picture only, so the cast and full screen stay.
+     /floor?range or ?play holds one mode (for checking); ?debug outlines the tiles. -->
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100vh; background: #000; display: flex; align-items: center;
+             justify-content: center; overflow: hidden; }
+#v { max-width: 100%; max-height: 100vh; display: block; background: #000; }
+#c { display: none; }
+/* bay-floor's page draws Play mode; it must stay "visible" so its drawing is never throttled */
+#play { position: fixed; left: 0; top: 0; width: 1920px; height: 1080px; border: 0;
+        opacity: 0; pointer-events: none; z-index: -1; }
+#overlay { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column;
+           align-items: center; justify-content: flex-end; padding-bottom: 20px; gap: 10px; }
+#fs-btn { pointer-events: all; padding: 10px 30px; background: rgba(26,74,56,0.9); color: #d3e4da;
+          border: 1px solid #1a4a38; border-radius: 10px; font: 600 15px 'Lexend', 'Segoe UI', Arial, sans-serif;
+          cursor: pointer; }
+#fs-btn:hover { background: #1a4a38; color: #fff; }
+#mode-pill { pointer-events: all; color: #a3c2b2; font: 500 13px 'Segoe UI', Arial, sans-serif; }
+#mode-pill button { font: inherit; background: none; border: 1px solid #2a6451; color: #d3e4da;
+                    border-radius: 8px; padding: 3px 10px; margin-left: 6px; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<video id="v" autoplay muted playsinline></video>
+<iframe id="play" title="Play floor" src="about:blank"></iframe>
+<div id="overlay">
+  <div id="mode-pill">Mode: <b id="mode-name">…</b>
+    <button onclick="RangeData.setMode(mode === 'range' ? 'play' : 'range').then(m => applyMode(m.mode))">Switch</button>
+  </div>
+  <button id="fs-btn" onclick="document.getElementById('v').requestFullscreen()">
+    Go fullscreen (cast this tab first, then click here)
+  </button>
+</div>
+
+<script src="/range.js"></script>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const video = document.getElementById('v');
+video.srcObject = canvas.captureStream(30);
+document.addEventListener('fullscreenchange', () => {
+  document.getElementById('overlay').style.display = document.fullscreenElement ? 'none' : 'flex';
+});
+
+const W = 1920, H = 1080;
+const params = new URLSearchParams(location.search);
+const HOLD = params.has('range') ? 'range' : params.has('play') ? 'play' : null;
+const DEBUG = params.has('debug');
+
+// bay-floor's layout as its config.example.toml has it: the fallback until its /config answers
+// (through this server's /floor/config). The positions that matter are the ones set on the sim.
+const TILES = {
+  course: { pos: [0, 1078], size: [1075, 239], rot: 270 },
+  player: { pos: [245, 1078], size: [1075, 182], rot: 270 },
+  next:   { pos: [1247, 1067], size: [1067, 182], rot: 270 },
+  shot:   { pos: [525, 742], size: [721, 84], rot: 0 },
+  lie:    { pos: [600, 608], size: [346, 134], rot: 0 },
+  right:  { pos: [953, 672], size: [287, 63], rot: 0 },
+  up:     { pos: [980, 603], size: [260, 62], rot: 0 },
+};
+const HIT_AREA = { x: 525, y: 821, w: 721, h: 187 };
+const HIT_BARS = [{ x: 745, w: 12 }, { x: 949, w: 12 }];
+const AIDS = { ball: [1155, 542], ring: 34, foot_offset: 360 };
+let OPTS = { foot_line: true, foot_offset: 0, foot_color: '#facc15', target_line: true };
+let floorOk = false;
+
+const FONT = 'Bahnschrift, "Arial Narrow", Arial, sans-serif';
+const LABEL = '#a0c8b8', SUN = '#facc15';
+
+function enter(t) {
+  ctx.save();
+  ctx.translate(t.pos[0], t.pos[1]);
+  if (t.rot) ctx.rotate(t.rot * Math.PI / 180);
+}
+function text(str, x, y, size, { weight = 700, color = '#fff', align = 'left', maxW } = {}) {
+  ctx.font = `${weight} ${size}px ${FONT}`;
+  ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.fillText(String(str), x, y, maxW);
+  return ctx.measureText(String(str)).width;
+}
+// A label over a number, left-aligned at x: the label small and soft, the number big.
+function stat(label, value, x, y, h, { unit = '', color = '#fff', maxW } = {}) {
+  text(label, x, y + h * 0.17, h * 0.2, { weight: 600, color: LABEL, maxW });
+  const w = text(value, x, y + h * 0.6, h * 0.5, { color, maxW });
+  if (unit) text(unit, x + Math.min(w, maxW ?? w) + 8, y + h * 0.66, h * 0.2, { weight: 600, color: LABEL });
+}
+
+// ── Range scene ──────────────────────────────────────────────────────────────
+let range = null;
+
+function drawRange() {
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  const shots = (range?.shots || []).filter(s => !s.mouse);
+  const last = shots[shots.length - 1];
+  const club = last ? RangeData.byClub(shots).find(c => c.club === last.club) : null;
+  const F = RangeData.f;
+
+  // Left strip, nearest the golfer: the club and how many with it this session.
+  tile('player', (w, h) => {
+    if (!last) {
+      text('Range', 40, h / 2 + 4, h * 0.6);
+      text(range?.message || 'Hit a ball', 300, h / 2 + 4, h * 0.26, { weight: 600, color: LABEL, maxW: 740 });
+      return;
+    }
+    const nw = text(last.club || 'Club', 40, h / 2 + 4, h * 0.6, { maxW: 600 });
+    text(`${club.n} ${club.n === 1 ? 'shot' : 'shots'}`, 40 + Math.min(nw, 600) + 34, h / 2 + 4, h * 0.3,
+         { weight: 600, color: LABEL });
+  });
+
+  // Far left strip: the last shot's distances, big.
+  tile('course', (w, h) => {
+    if (!last) return false;
+    const cw = 1067 / 3;
+    stat('Carry', F.yd(last.carry_yd), 40, 14, h - 28, { unit: 'yd', color: SUN, maxW: cw - 60 });
+    stat('Total', F.yd(last.total_yd), 40 + cw, 14, h - 28, { unit: 'yd', maxW: cw - 60 });
+    stat('Offline', F.side(last.offline_yd), 40 + 2 * cw, 14, h - 28, { maxW: cw - 40 });
+  });
+
+  // Above the hitting area, facing the golfer: the launch numbers (where bay-floor puts the lie).
+  const box = union(['lie', 'up', 'right']);
+  if (box && last) {
+    enter(box); const [w, h] = box.size;
+    const cols = [['Ball mph', F.mph(last.ball_mph)], ['Launch', F.deg(last.launch_deg)],
+                  ['Spin rpm', F.rpm(last.spin_rpm)], ['Start', F.dir(last.dir_deg)]];
+    cols.forEach(([l, v], i) => stat(l, v, 10 + i * w / 4, 0, h, { maxW: w / 4 - 24 }));
+    debugBox(w, h, 'launch');
+    ctx.restore();
+  }
+
+  // The shot line: the club's averages so far.
+  tile('shot', (w, h) => {
+    if (!club || club.n < 2) {
+      if (last) text('Averages after two shots with this club', 14, h / 2 + 2, h * 0.36, { weight: 600, color: LABEL, maxW: w - 28 });
+      return;
+    }
+    let x = 14;
+    x += text('Avg', x, h / 2 + 2, h * 0.36, { weight: 600, color: LABEL }) + 16;
+    x += text(`${F.yd(club.carry)} carry`, x, h / 2 + 2, h * 0.5) + 26;
+    if (club.carry_sd != null) x += text(`±${Math.round(club.carry_sd)}`, x, h / 2 + 2, h * 0.4, { weight: 600, color: LABEL }) + 26;
+    x += text(`${F.mph(club.ball)} mph`, x, h / 2 + 2, h * 0.5) + 26;
+    text(F.side(club.offline), x, h / 2 + 2, h * 0.5, { maxW: w - x - 10 });
+  });
+
+  // Gallery side: the last shot for anyone watching.
+  tile('next', (w, h) => {
+    if (!last) return false;
+    const nw = text(F.yd(last.carry_yd), 40, h / 2 + 4, h * 0.7, { color: SUN });
+    let x = 40 + nw + 14;
+    x += text('carry', x, h / 2 + 10, h * 0.28, { weight: 600, color: LABEL }) + 40;
+    x += text(F.mph(last.ball_mph), x, h / 2 + 4, h * 0.7) + 14;
+    text('mph ball', x, h / 2 + 10, h * 0.28, { weight: 600, color: LABEL });
+  });
+
+  drawMat();
+
+  // Status dot, top right: green with shots to show, amber without, grey with no server.
+  ctx.beginPath(); ctx.arc(W - 14, 14, 7, 0, Math.PI * 2);
+  ctx.fillStyle = !range ? '#555' : range.shots?.length ? '#22c55e' : '#f59e0b';
+  ctx.fill();
+}
+
+function tile(name, fn) {
+  const t = TILES[name];
+  if (!t) return;
+  enter(t);
+  fn(t.size[0], t.size[1]);
+  debugBox(t.size[0], t.size[1], name);
+  ctx.restore();
+}
+function debugBox(w, h, name) {
+  if (!DEBUG) return;
+  ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 3; ctx.strokeRect(0, 0, w, h);
+  text(name, 6, 16, 16, { color: '#22c55e' });
+}
+// The upright tiles named, as one box (canvas coordinates).
+function union(names) {
+  const ts = names.map(n => TILES[n]).filter(t => t && !t.rot);
+  if (!ts.length) return null;
+  const x0 = Math.min(...ts.map(t => t.pos[0])), y0 = Math.min(...ts.map(t => t.pos[1]));
+  const x1 = Math.max(...ts.map(t => t.pos[0] + t.size[0])), y1 = Math.max(...ts.map(t => t.pos[1] + t.size[1]));
+  return { pos: [x0, y0], size: [x1 - x0, y1 - y0], rot: 0 };
+}
+
+// The hitting area exactly as bay-floor draws it, the ball ring and target line, and the foot line.
+function drawMat() {
+  ctx.fillStyle = '#fff'; ctx.fillRect(HIT_AREA.x, HIT_AREA.y, HIT_AREA.w, HIT_AREA.h);
+  ctx.fillStyle = '#000';
+  for (const b of HIT_BARS) ctx.fillRect(b.x, HIT_AREA.y, b.w, HIT_AREA.h);
+
+  // Between the side strips, so the line never runs over the writing.
+  const strips = Object.values(TILES).filter(t => t.rot === 270);
+  const mid = HIT_AREA.x + HIT_AREA.w / 2;
+  const x0 = Math.max(HIT_AREA.x - 60, ...strips.filter(t => t.pos[0] < mid).map(t => t.pos[0] + t.size[1] + 8));
+  const x1 = Math.min(HIT_AREA.x + HIT_AREA.w + 60, ...strips.filter(t => t.pos[0] > mid).map(t => t.pos[0] - 8));
+  const onHit = y => y >= HIT_AREA.y && y <= HIT_AREA.y + HIT_AREA.h;
+  const [bx, by] = AIDS.ball;
+  const hasBall = floorOk ? (bx || by) : false;
+
+  ctx.save();
+  if (OPTS.target_line && hasBall) {
+    ctx.lineWidth = 4; ctx.setLineDash([16, 12]);
+    ctx.strokeStyle = onHit(by) ? '#000' : '#9ca3af';
+    const gap = AIDS.ring + 10;
+    ctx.beginPath();
+    ctx.moveTo(x0, by); ctx.lineTo(bx - gap, by);
+    ctx.moveTo(bx + gap, by); ctx.lineTo(x1, by);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(bx, by, AIDS.ring, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (OPTS.foot_line) {
+    // Parallel to the target line, on the golfer's side: [range.floor] foot_offset below the ball,
+    // else bay-floor's own foot_offset; with no ball set, just below the hitting area.
+    const off = OPTS.foot_offset || AIDS.foot_offset;
+    let fy = hasBall && off ? by + off : HIT_AREA.y + HIT_AREA.h + 40;
+    fy = Math.max(4, Math.min(H - 6, fy));
+    ctx.lineWidth = 8; ctx.lineCap = 'round';
+    ctx.strokeStyle = onHit(fy) ? '#000' : OPTS.foot_color;
+    ctx.beginPath(); ctx.moveTo(x0, fy); ctx.lineTo(x1, fy); ctx.stroke();
+    // little ticks every 6 inches would need the projector's scale; a centre mark is enough
+    ctx.lineWidth = 6;
+    const cx = hasBall ? bx : mid;
+    ctx.beginPath(); ctx.moveTo(cx, fy - 22); ctx.lineTo(cx, fy + 22); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ── Modes ────────────────────────────────────────────────────────────────────
+let mode = HOLD || 'play';
+const play = document.getElementById('play');
+
+function applyMode(m) {
+  mode = HOLD || m || 'play';
+  document.getElementById('mode-name').textContent = mode === 'range' ? 'Range' : 'Play';
+  // bay-floor's page runs only while it is shown, and starts fresh each time Play comes back
+  const want = mode === 'play' ? '/floor/play/' + (DEBUG ? '?debug' : '') : 'about:blank';
+  if (play.getAttribute('src') !== want) play.setAttribute('src', want);
+}
+
+function frame() {
+  if (mode === 'range') drawRange();
+  else {
+    let shown = false;
+    try {
+      const c = play.contentDocument?.getElementById('c');
+      if (c) { ctx.drawImage(c, 0, 0, W, H); shown = true; }
+    } catch { /* not loaded yet */ }
+    if (!shown) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); }
+  }
+  requestAnimationFrame(frame);
+}
+
+async function loadFloor() {
+  try {
+    const cfg = await fetch('/config', { cache: 'no-store' }).then(r => r.json());
+    OPTS = { ...OPTS, ...(cfg.range?.floor || {}) };
+  } catch { /* defaults */ }
+  try {
+    const fc = await fetch('/floor/config', { cache: 'no-store' }).then(r => r.json());
+    if (fc.ok && fc.floor) {
+      for (const [k, v] of Object.entries(fc.floor.layout || {})) TILES[k] = { rot: 0, ...v };
+      Object.assign(HIT_AREA, fc.floor.hit_area || {});
+      if (fc.floor.hit_bars) HIT_BARS.splice(0, HIT_BARS.length, ...fc.floor.hit_bars);
+      Object.assign(AIDS, fc.floor.aids || {});
+      floorOk = true;
+      return;
+    }
+  } catch { /* bay-floor is not running */ }
+  setTimeout(loadFloor, 10000);     // keep trying: the box must match bay-floor's
+}
+
+async function refreshRange() {
+  if (mode !== 'range') return;
+  try { range = await RangeData.load(); } catch { range = null; }
+}
+
+loadFloor();
+RangeData.watchMode(applyMode);
+applyMode(mode);
+refreshRange();
+setInterval(refreshRange, 1500);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Range</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<!-- The TV in Range mode: the swing camera big (the newest swing looping in slow motion, from
+     swingcam_server.py) and the range session's numbers beside it (/range/shots). The TV tab shows
+     this page over itself while the mode is Range; it can also be opened on its own. -->
+<style>
+@font-face { font-family: 'Lexend'; font-weight: 100 900; font-display: swap; src: url(/fonts/lexend.woff2) format('woff2'); }
+* { box-sizing: border-box; }
+:root {
+  --bg: #123a2b; --surface: #19493a; --border: #2a6451; --text: #f7faf6; --text2: #bfd6c9; --text3: #a3c2b2;
+  --paper: #ffffff; --paper2: #f1f6f2; --line: #dfe9e2; --ink: #163a2c; --ink2: #4d6b5d; --ink3: #86a093;
+  --sun: #f5c95c; --red: #d0342c; --blue: #2563eb; --radius: 16px;
+  --sans: 'Lexend', 'Segoe UI', system-ui, sans-serif;
+}
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+       font-size: clamp(12px, 1.05vw, 22px); }
+button { font: inherit; cursor: pointer; }
+
+.wrap { display: grid; grid-template-columns: minmax(0, 1fr) 31vw; gap: 1.4vw; padding: 1.4vw; height: 100%; }
+.stage { display: flex; flex-direction: column; gap: 1vw; min-height: 0; }
+
+/* ── the swing camera ── */
+.screen { position: relative; flex: 1; min-height: 0; background: #000; border-radius: var(--radius); overflow: hidden;
+          display: flex; align-items: center; justify-content: center; }
+.screen video, .screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.tag { position: absolute; left: 1.2vw; top: 1.2vw; padding: .5em .9em; border-radius: 12px; background: rgba(10,30,22,.8);
+       font-size: 1.5em; font-weight: 700; }
+.tag small { display: block; font-size: .55em; font-weight: 400; color: var(--text2); margin-top: 2px; }
+.speed { position: absolute; right: 1.2vw; top: 1.2vw; padding: .4em .8em; border-radius: 12px; background: rgba(10,30,22,.8);
+         font-weight: 600; color: var(--sun); font-size: 1.15em; }
+.note { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: .6em; text-align: center; padding: 3vw; color: var(--text2); font-size: 1.25em;
+        background: radial-gradient(circle at 50% 40%, #1d4d3c, #0b231a 70%); }
+.note b { color: var(--text); font-size: 1.6em; }
+.note .cam { width: 5em; height: 5em; border-radius: 50%; border: 3px dashed #3a7a64; display: grid; place-items: center;
+             font-size: 1.2em; color: var(--text3); margin-bottom: .4em; }
+
+/* the last few shots, under the picture */
+.recent { display: flex; gap: .8vw; flex-shrink: 0; }
+.rs { flex: 1; min-width: 0; background: var(--surface); border-radius: 12px; padding: .55em .8em; }
+.rs .c { font-size: .8em; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs .v { font-size: 1.45em; font-weight: 700; }
+.rs .v small { font-size: .55em; font-weight: 500; color: var(--text2); margin-left: .3em; }
+.rs.last { background: var(--paper); color: var(--ink); }
+.rs.last .c, .rs.last .v small { color: var(--ink2); }
+
+/* ── the numbers ── */
+.side { display: flex; flex-direction: column; gap: 1vw; min-height: 0; }
+.board { background: var(--paper); color: var(--ink); border-radius: var(--radius); padding: 1em 1.2em; }
+.board h2 { margin: 0 0 .5em; font-size: 1.05em; font-weight: 600; color: var(--ink2); display: flex; justify-content: space-between; }
+.board h2 b { color: var(--ink); font-weight: 700; }
+.big { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .4em; margin-bottom: .7em; }
+.big .l { font-size: .85em; color: var(--ink2); }
+.big .v { font-size: 3.1em; font-weight: 700; line-height: 1.05; }
+.big .v small { font-size: .32em; font-weight: 500; color: var(--ink2); margin-left: .2em; }
+.big .v.sun { color: #b9860b; }
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5em; border-top: 1px solid var(--line); padding-top: .7em; }
+.grid .l { font-size: .78em; color: var(--ink2); }
+.grid .v { font-size: 1.5em; font-weight: 700; }
+.grid .v small { font-size: .55em; font-weight: 500; color: var(--ink2); margin-left: .15em; }
+
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { font-size: .78em; font-weight: 500; color: var(--ink2); text-align: right; padding: 0 .3em .4em; }
+th:first-child, td:first-child { text-align: left; }
+td { font-size: 1.1em; font-weight: 600; text-align: right; padding: .35em .3em; border-top: 1px solid var(--line); }
+td small { color: var(--ink2); font-weight: 400; font-size: .75em; }
+tr.on td { background: #eaf6ef; }
+tr.on td:first-child { box-shadow: inset 4px 0 0 #1f7a52; }
+
+.plot { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.plot canvas { flex: 1; min-height: 0; width: 100%; }
+.empty { color: var(--ink2); font-size: .95em; padding: .4em 0; }
+
+.tools { position: fixed; right: 1.4vw; bottom: 1.4vw; display: flex; gap: 8px; opacity: 0; transition: opacity .3s; }
+body.awake .tools { opacity: 1; }
+.tools button { border: none; border-radius: 10px; padding: .6em 1em; background: rgba(255,255,255,.92); color: var(--ink);
+                font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
+.msg { position: fixed; left: 50%; top: .3vw; transform: translateX(-50%); font-size: .8em; color: var(--text3); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="stage">
+    <div class="screen" id="screen">
+      <video id="video" muted playsinline loop preload="auto" style="display:none"></video>
+      <img id="live" alt="" style="display:none">
+      <div class="tag" id="tag" style="display:none"></div>
+      <div class="speed" id="speed" style="display:none"></div>
+      <div class="note" id="note">
+        <div class="cam">● REC</div>
+        <b>Swing camera</b>
+        <span id="note-text">Not connected yet. Once it is set up, every swing shows here in slow motion.</span>
+      </div>
+    </div>
+    <div class="recent" id="recent"></div>
+  </div>
+  <div class="side">
+    <div class="board" id="last"></div>
+    <div class="board" id="session"></div>
+    <div class="board plot"><h2><span>Where they landed</span><b id="plot-club"></b></h2><canvas id="plot"></canvas></div>
+  </div>
+</div>
+<div class="msg" id="msg"></div>
+<div class="tools">
+  <button onclick="RangeData.newSession().then(show)">New session</button>
+  <button onclick="RangeData.setMode('play')">Back to Play</button>
+</div>
+
+<script src="/range.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const F = RangeData.f;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const EMBEDDED = window.parent !== window;     // inside the TV tab, which switches modes itself
+let data = null, SC = null, speed = 0.25, idle = 'replay', clipShown = null;
+
+// ── the numbers ──
+function show(d) {
+  if (d) data = d;
+  const shots = (data?.shots || []).filter(s => !s.mouse);
+  const last = shots[shots.length - 1];
+  const clubs = RangeData.byClub(shots);
+  $('msg').textContent = data?.message || (data?.demo ? 'Demo shots' : '');
+
+  $('last').innerHTML = !last ? '<h2><span>Last shot</span></h2><div class="empty">Hit a ball on GSPro\'s range and its numbers show here.</div>' : `
+    <h2><span>Last shot</span><b>${esc(last.club || '')}</b></h2>
+    <div class="big">
+      <div><div class="l">Carry</div><div class="v sun">${F.yd(last.carry_yd)}<small>yd</small></div></div>
+      <div><div class="l">Total</div><div class="v">${F.yd(last.total_yd)}<small>yd</small></div></div>
+      <div><div class="l">Offline</div><div class="v">${F.side(last.offline_yd)}</div></div>
+    </div>
+    <div class="grid">
+      <div><div class="l">Ball speed</div><div class="v">${F.mph(last.ball_mph)}<small>mph</small></div></div>
+      <div><div class="l">Launch</div><div class="v">${F.deg(last.launch_deg)}</div></div>
+      <div><div class="l">Spin</div><div class="v">${F.rpm(last.spin_rpm)}</div></div>
+      <div><div class="l">Height</div><div class="v">${F.yd(last.apex_ft)}<small>ft</small></div></div>
+      <div><div class="l">Start</div><div class="v">${F.dir(last.dir_deg)}</div></div>
+      <div><div class="l">Spin axis</div><div class="v">${F.dir(last.axis_deg)}</div></div>
+    </div>`;
+
+  $('session').innerHTML = `<h2><span>This session</span><b>${shots.length} ${shots.length === 1 ? 'ball' : 'balls'}</b></h2>` +
+    (!clubs.length ? '<div class="empty">Averages by club build up as you hit.</div>' : `
+    <table><tr><th>Club</th><th>Balls</th><th>Carry</th><th>Total</th><th>Ball</th><th>Offline</th></tr>
+    ${clubs.map(c => `<tr class="${c.club === last?.club ? 'on' : ''}">
+      <td>${esc(c.club)}</td><td>${c.n}</td>
+      <td>${F.yd(c.carry)}${c.carry_sd != null ? ` <small>±${Math.round(c.carry_sd)}</small>` : ''}</td>
+      <td>${F.yd(c.total)}</td><td>${F.mph(c.ball)}</td><td>${F.side(c.offline)}</td></tr>`).join('')}
+    </table>`);
+
+  const recent = shots.slice(-6).reverse();
+  $('recent').innerHTML = recent.map((s, i) => `<div class="rs ${i === 0 ? 'last' : ''}">
+      <div class="c">${esc(s.club || '')}</div>
+      <div class="v">${F.yd(s.carry_yd)}<small>${F.side(s.offline_yd)}</small></div></div>`).join('');
+
+  const club = clubs.find(c => c.club === last?.club);
+  $('plot-club').textContent = club ? `${club.club} · ${club.n}` : '';
+  drawPlot(club);
+}
+
+// Top-down: where each ball with this club landed, the target line up the middle; the newest is gold.
+function drawPlot(club) {
+  const cv = $('plot'), r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr);
+  const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const w = r.width, h = r.height;
+  g.clearRect(0, 0, w, h);
+  const pts = (club?.shots || []).filter(s => s.carry_yd != null && s.offline_yd != null).slice(-20);
+  if (!pts.length) {
+    g.fillStyle = '#86a093'; g.font = `400 ${Math.max(12, h * 0.08)}px Lexend, sans-serif`; g.textAlign = 'center';
+    g.fillText('No shots with this club yet', w / 2, h / 2); return;
+  }
+  const carries = pts.map(s => s.carry_yd);
+  const lo = Math.max(0, Math.floor((Math.min(...carries) - 15) / 10) * 10), hi = Math.ceil((Math.max(...carries) + 10) / 10) * 10;
+  const side = Math.max(15, ...pts.map(s => Math.abs(s.offline_yd) + 5));
+  const pad = 26, X = v => w / 2 + v / side * (w / 2 - pad), Y = v => h - pad - (v - lo) / (hi - lo) * (h - 2 * pad);
+  g.strokeStyle = '#dfe9e2'; g.lineWidth = 1; g.fillStyle = '#86a093';
+  g.font = `400 ${Math.max(11, Math.min(15, h * 0.05))}px Lexend, sans-serif`; g.textAlign = 'left'; g.textBaseline = 'middle';
+  const step = (hi - lo) > 80 ? 20 : 10;
+  for (let v = lo; v <= hi; v += step) { g.beginPath(); g.moveTo(pad, Y(v)); g.lineTo(w - 4, Y(v)); g.stroke(); g.fillText(v, 2, Y(v)); }
+  g.strokeStyle = '#1f7a52'; g.setLineDash([6, 6]); g.lineWidth = 2;
+  g.beginPath(); g.moveTo(X(0), pad / 2); g.lineTo(X(0), h - pad / 2); g.stroke(); g.setLineDash([]);
+  if (club.carry != null && club.offline != null) {       // the average, and one spread either way
+    const sx = (club.spread ?? 0) / side * (w / 2 - pad), sy = (club.carry_sd ?? 0) / (hi - lo) * (h - 2 * pad);
+    g.fillStyle = 'rgba(31,122,82,.12)'; g.strokeStyle = 'rgba(31,122,82,.5)';
+    g.beginPath(); g.ellipse(X(club.offline), Y(club.carry), Math.max(sx, 6), Math.max(sy, 6), 0, 0, Math.PI * 2); g.fill(); g.stroke();
+  }
+  pts.forEach((s, i) => {
+    const newest = i === pts.length - 1;
+    g.beginPath(); g.arc(X(s.offline_yd), Y(s.carry_yd), newest ? 9 : 6, 0, Math.PI * 2);
+    g.fillStyle = newest ? '#f5c95c' : '#163a2c'; g.fill();
+    if (newest) { g.strokeStyle = '#8a6a08'; g.lineWidth = 2; g.stroke(); }
+  });
+  g.fillStyle = '#4d6b5d'; g.textAlign = 'center';
+  g.fillText('L', pad + 6, h - 8); g.fillText('R', w - 10, h - 8);
+}
+
+async function refresh() {
+  try { show(await RangeData.load()); } catch { $('msg').textContent = 'Waiting for the scoreboard server'; }
+}
+
+// ── the swing camera ──
+async function pollCamera() {
+  if (!SC) return;
+  let s = null;
+  try { s = await fetch(`${SC}/api/status`, { cache: 'no-store' }).then(r => r.json()); } catch { /* not running */ }
+  const camOn = s && s.camera?.state === 'running';
+  const c = s?.latest?.status === 'ready' ? s.latest : null;
+  if (idle === 'live' && camOn && (!c || Date.now() / 1000 - c.impact_at > 30)) return showLive();
+  if (c) return showClip(c);
+  if (camOn) return showLive();
+  showNote(s ? 'The camera is not sending pictures. Check that it is plugged in.'
+             : 'Not connected yet. Once it is set up, every swing shows here in slow motion.');
+}
+function showNote(t) {
+  $('note').style.display = ''; $('note-text').textContent = t;
+  $('video').style.display = 'none'; $('live').style.display = 'none';
+  $('tag').style.display = 'none'; $('speed').style.display = 'none';
+  if (clipShown) { $('video').pause(); $('video').removeAttribute('src'); clipShown = null; }
+}
+function showLive() {
+  if (clipShown) { $('video').pause(); $('video').removeAttribute('src'); clipShown = null; }
+  const img = $('live');
+  if (img.style.display === 'none') { img.src = `${SC}/live.mjpg`; img.style.display = ''; }
+  $('note').style.display = 'none'; $('video').style.display = 'none';
+  $('tag').style.display = ''; $('tag').innerHTML = 'Live';
+  $('speed').style.display = 'none';
+}
+function showClip(c) {
+  const v = $('video');
+  if ($('live').style.display !== 'none') { $('live').removeAttribute('src'); $('live').style.display = 'none'; }
+  $('note').style.display = 'none';
+  if (clipShown !== c.id) {
+    clipShown = c.id;
+    v.src = `${SC}/clips/${c.id}/clip.mp4`;
+    v.onloadedmetadata = () => { v.defaultPlaybackRate = v.playbackRate = speed; v.play().catch(() => {}); };
+    v.style.display = '';
+  }
+  // The range shot it was: GSPro's range sends no shot event, so match by time.
+  const shots = data?.shots || [];
+  const s = shots.slice().reverse().find(x => x.seen_at && Math.abs(x.seen_at - c.impact_at) < 25);
+  const when = new Date(c.impact_at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  $('tag').style.display = '';
+  $('tag').innerHTML = s ? `${esc(s.club || 'Swing')}<small>${F.yd(s.carry_yd)} yd carry · ${F.mph(s.ball_mph)} mph · ${when}</small>`
+                         : `${esc(c.shot?.club || 'Swing')}<small>${when}</small>`;
+  $('speed').style.display = ''; $('speed').textContent = speed === 1 ? 'Real speed' : `${Math.round(1 / speed)}× slow motion`;
+}
+
+// the buttons show for a few seconds after a tap or mouse move
+let awake = null;
+['pointerdown', 'mousemove'].forEach(e => addEventListener(e, () => {
+  document.body.classList.add('awake'); clearTimeout(awake);
+  awake = setTimeout(() => document.body.classList.remove('awake'), 4000);
+}));
+if (!EMBEDDED) RangeData.watchMode(m => { if (m === 'play' && new URLSearchParams(location.search).has('follow')) location.href = '/tv'; });
+
+fetch('/config', { cache: 'no-store' }).then(r => r.json()).then(cfg => {
+  if (cfg.ports?.swingcam) SC = `${location.protocol}//${location.hostname}:${cfg.ports.swingcam}`;
+  speed = cfg.range?.tv?.speed || cfg.replay?.speed || 0.25;
+  idle = cfg.range?.tv?.idle || 'replay';
+  pollCamera();
+}).catch(() => {});
+refresh();
+setInterval(refresh, 1500);
+setInterval(pollCamera, 1500);
+addEventListener('resize', () => show());
+</script>
+</body>
+</html>

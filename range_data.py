@@ -1,0 +1,312 @@
+"""Range practice: GSPro's driving-range shots and the Play / Range mode.
+
+GSPro keeps the range session in currentRound.dat like a round, under RoundID -1 (0 or less), and
+bay-capture's course collector stores every snapshot of that file in its database
+(raw_round_files). The newest range snapshot holds the whole range session, so this reads that one
+snapshot, read-only, and turns each shot into the numbers the range pages draw:
+
+    ball_mph, launch_deg, dir_deg (- left / + right), spin_rpm, axis_deg (- draw / + fade for a
+    right-hander), carry_yd and total_yd (GSPro's own flight), offline_yd (- left / + right where the
+    ball landed, from the launch monitor's flight), apex_ft, club
+
+GSPro's snapshot names the club only by its place in the bag (ClubIndex). The name comes from, in
+order: [range.clubs] in config.toml, the club GSPro told the launch monitor when the shot appeared
+(bay-api's /v1/state `club`, only with bay-capture's wire capture), then GSPro's usual bag order.
+
+The mode and the session start are kept in local/range_state.json, so a restart keeps them.
+Standard library only.
+"""
+import json
+import math
+import random
+import re
+import sqlite3
+import threading
+import time
+import urllib.request
+import zlib
+from pathlib import Path
+
+M_TO_YD = 1.0936133
+M_TO_FT = 3.2808399
+MODES = ("play", "range")
+
+# GSPro's bag order as ClubIndex counts it (a guess from real shots: index 0 at driver speed, 21 a
+# 9 iron, 25 a lob wedge). Check it on the sim with a club or two and put any fix in [range.clubs].
+DEFAULT_CLUBS = (["Driver", "2 Wood", "3 Wood", "4 Wood", "5 Wood", "7 Wood", "9 Wood"]
+                 + ["%d Hybrid" % n for n in range(2, 8)]
+                 + ["%d Iron" % n for n in range(1, 10)]
+                 + ["P Wedge", "G Wedge", "S Wedge", "L Wedge", "Putter"])
+
+_ROUND_ID = re.compile(rb'"RoundID"\s*:\s*(-?\d+)')
+
+
+def _num(v):
+    return float(v) if isinstance(v, (int, float)) and math.isfinite(v) else None
+
+
+def _r(v, nd=1):
+    return None if v is None else round(v, nd)
+
+
+def snapshot_round_id(content):
+    """GSPro's RoundID from the start of a compressed snapshot, without parsing all of it."""
+    try:
+        m = _ROUND_ID.search(zlib.decompressobj().decompress(content, 262144))
+    except zlib.error:
+        return None
+    return int(m.group(1)) if m else None
+
+
+def parse_shot(rec, club_name):
+    """One currentRound.dat shot record as the range pages draw it, or None for a record that is
+    not a struck ball."""
+    if not isinstance(rec, dict) or not rec.get("ShotID"):
+        return None
+    g = rec.get("GhostData") or {}
+    sd = (rec.get("activeShot") or {}).get("sd") or {}
+    flight = ((g.get("atShotData") or {}).get("pos")) or []
+    start, td = rec.get("StartingPOS") or {}, sd.get("tdpoint") or {}
+    if sd.get("isPutt"):
+        return None
+    carry = None
+    if all(_num(p.get(k)) is not None for p in (start, td) for k in ("x", "z")):
+        carry = math.hypot(td["x"] - start["x"], td["z"] - start["z"]) * M_TO_YD
+    # The launch monitor's flight, along the target line: x ahead, y up, z right. It lands where
+    # y comes back down; offline is z there.
+    pts = [p for p in flight if isinstance(p, dict) and _num(p.get("y")) is not None]
+    apex = max((p["y"] for p in pts), default=None)
+    offline = None
+    if len(pts) > 1:
+        land = pts[-1]
+        for a, b in zip(pts, pts[1:]):
+            if a["y"] >= 0 > b["y"] and a is not pts[0]:
+                f = a["y"] / (a["y"] - b["y"])
+                land = {"z": a["z"] + f * (b["z"] - a["z"])}
+                break
+        offline = _num(land.get("z"))
+    total = _num(rec.get("TotalDistance"))
+    idx = rec.get("ClubIndex")
+    return {
+        "id": rec["ShotID"],
+        "n": rec.get("GlobalShotNumber"),
+        "club_index": idx if isinstance(idx, int) else None,
+        "club": club_name(idx),
+        "ball_mph": _r(_num(g.get("sp", rec.get("BallSpeed")))),
+        "launch_deg": _r(_num(g.get("el"))),
+        "dir_deg": _r(_num(g.get("az"))),
+        "spin_rpm": _r(_num(g.get("ts")), 0),
+        "axis_deg": _r(_num(g.get("sa"))),
+        "carry_yd": _r(carry),
+        "total_yd": _r(total * M_TO_YD if total is not None else None),
+        "offline_yd": _r(offline * M_TO_YD if offline is not None else None),
+        "apex_ft": _r(apex * M_TO_FT if apex is not None else None, 0),
+        "mouse": bool(g.get("mouse")),
+    }
+
+
+class State:
+    """The mode, the session start and the club names learned, saved to a small JSON file."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.lock = threading.Lock()
+        self.data = {"mode": "play", "mode_at": None, "hidden": [], "session_at": None, "clubs": {}}
+        try:
+            saved = json.loads(self.path.read_text(encoding="utf-8"))
+            if saved.get("mode") in MODES:
+                self.data.update({k: saved[k] for k in self.data if k in saved})
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def get(self, key):
+        with self.lock:
+            return self.data[key]
+
+    def update(self, **changes):
+        with self.lock:
+            self.data.update(changes)
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.path.write_text(json.dumps(self.data), encoding="utf-8")
+            except OSError:
+                pass       # still applied; only a restart forgets it
+            return dict(self.data)
+
+
+class Range:
+    """GSPro's range shots, from bay-capture's database (or made up, for the demo)."""
+
+    def __init__(self, db_path, state_path, clubs=None, api_port=None, api_token="", demo=False):
+        self.db_path = Path(db_path) if db_path else None
+        self.state = State(state_path)
+        self.clubs = {int(k): v for k, v in (clubs or {}).items() if str(k).lstrip("-").isdigit()}
+        self.api_port, self.api_token, self.demo = api_port, api_token, demo
+        self.lock = threading.Lock()
+        self.newest_checked = None      # raw_round_files id last looked at
+        self.records, self.snapshot_at = [], None
+        self.seen = {}                  # ShotID -> when this process first saw it
+        self.message = None
+        if demo:
+            self._demo = _Demo()
+
+    # ── club names ──
+    def club_name(self, idx):
+        if not isinstance(idx, int):
+            return None
+        learned = self.state.get("clubs")
+        if idx in self.clubs:
+            return self.clubs[idx]
+        if str(idx) in learned:
+            return learned[str(idx)]
+        return DEFAULT_CLUBS[idx] if 0 <= idx < len(DEFAULT_CLUBS) else "Club %d" % (idx + 1)
+
+    def _learn_clubs(self, new_records):
+        """Name each new shot's ClubIndex after the club GSPro last told the launch monitor, when
+        bay-api knows it (wire capture) and it was set in the last 15 minutes."""
+        if not self.api_port or not new_records:
+            return
+        try:
+            req = urllib.request.Request("http://127.0.0.1:%d/v1/state" % self.api_port)
+            if self.api_token:
+                req.add_header("Authorization", "Bearer " + self.api_token)
+            club = json.loads(urllib.request.urlopen(req, timeout=1.5).read()).get("club")
+        except Exception:
+            return
+        if not club or not club.get("name") or not club.get("set_at"):
+            return
+        if time.time() - float(club["set_at"]) > 15 * 60:
+            return
+        idx = {r.get("ClubIndex") for r in new_records if isinstance(r.get("ClubIndex"), int)}
+        if len(idx) == 1:
+            learned = dict(self.state.get("clubs"))
+            learned[str(idx.pop())] = club["name"]
+            self.state.update(clubs=learned)
+
+    # ── reading the database ──
+    def _refresh(self):
+        if self.demo:
+            self.records, self.snapshot_at = self._demo.records(), time.time()
+            self.message = "Demo: made-up shots"
+            return
+        if not self.db_path or not self.db_path.is_file():
+            self.message = "bay-capture's database was not found ([range] db)"
+            return
+        try:
+            con = sqlite3.connect("file:%s?mode=ro" % self.db_path.as_posix(), uri=True, timeout=2)
+        except sqlite3.Error as e:
+            self.message = "bay-capture's database could not be opened: %s" % e
+            return
+        try:
+            row = con.execute("SELECT MAX(id) FROM raw_round_files WHERE name = 'currentRound.dat'").fetchone()
+            newest = row[0] if row else None
+            if newest is None or newest == self.newest_checked:
+                if newest is None:
+                    self.message = "No GSPro range session stored yet"
+                return
+            # newest first, until the first range snapshot; anything older than what was read is done
+            for rid, content, created_at in con.execute(
+                    "SELECT id, content, created_at FROM raw_round_files WHERE name = 'currentRound.dat' "
+                    "AND id > ? ORDER BY id DESC LIMIT 60", (self.newest_checked or 0,)):
+                rnd = snapshot_round_id(content)
+                if rnd is not None and rnd <= 0:
+                    try:
+                        recs = json.loads(zlib.decompress(content))
+                    except (zlib.error, ValueError):
+                        continue
+                    if isinstance(recs, list):
+                        self.records, self.snapshot_at = recs, created_at
+                        self.message = None
+                        break
+            self.newest_checked = newest
+            if not self.records:
+                self.message = "No GSPro range session stored yet"
+        except sqlite3.Error as e:
+            self.message = "bay-capture's database could not be read: %s" % e
+        finally:
+            con.close()
+
+    def shots(self):
+        """The current session's shots, oldest first, and what the pages need around them."""
+        with self.lock:
+            self._refresh()
+            now = time.time()
+            new = [r for r in self.records if isinstance(r, dict) and r.get("ShotID") and r["ShotID"] not in self.seen]
+            first_read = not self.seen
+            for r in new:
+                self.seen[r["ShotID"]] = None if first_read else now
+            if not first_read:
+                self._learn_clubs(new)
+            hidden = set(self.state.get("hidden"))
+            out = []
+            for r in self.records:
+                if not isinstance(r, dict) or r.get("ShotID") in hidden:
+                    continue
+                s = parse_shot(r, self.club_name)
+                if s:
+                    s["seen_at"] = self.seen.get(s["id"])
+                    out.append(s)
+            out.sort(key=lambda s: (s["n"] is None, s["n"] or 0))
+            return {"mode": self.state.get("mode"), "shots": out, "message": self.message,
+                    "session_at": self.state.get("session_at"), "hidden": len(hidden),
+                    "snapshot_at": self.snapshot_at, "demo": self.demo}
+
+    def new_session(self):
+        """Start the stats again: the shots there are now are left out from here on."""
+        with self.lock:
+            self._refresh()
+            ids = [r["ShotID"] for r in self.records if isinstance(r, dict) and r.get("ShotID")]
+            keep = (self.state.get("hidden") + ids)[-5000:]
+            return self.state.update(hidden=keep, session_at=time.time())
+
+    def all_shots(self):
+        with self.lock:
+            return self.state.update(hidden=[], session_at=None)
+
+    def mode(self):
+        return {"mode": self.state.get("mode"), "mode_at": self.state.get("mode_at")}
+
+    def set_mode(self, mode):
+        if mode not in MODES:
+            raise ValueError("mode is play or range")
+        d = self.state.update(mode=mode, mode_at=time.time())
+        return {"mode": d["mode"], "mode_at": d["mode_at"]}
+
+
+class _Demo:
+    """Made-up range shots for trying the pages without GSPro: a few clubs, a shot every 9 seconds."""
+    CLUBS = [(0, 152, 12.5, 2700, 245), (16, 118, 16.0, 5200, 172), (21, 100, 21.0, 7600, 140),
+             (22, 92, 25.0, 8600, 122)]
+
+    def __init__(self):
+        self.rng = random.Random(7)
+        self.t0 = time.time()
+        self.recs = []
+        for _ in range(14):
+            self._add()
+
+    def _add(self):
+        n = len(self.recs) + 1
+        idx, ball, launch, spin, carry = self.CLUBS[(n // 5) % len(self.CLUBS)]
+        rng = self.rng
+        ball += rng.gauss(0, 2.5)
+        carry_m = (carry + rng.gauss(0, 6)) / M_TO_YD
+        side = rng.gauss(2, 6) / M_TO_YD
+        apex = carry_m * math.tan(math.radians(launch + 8)) / 4
+        steps = 12
+        pos = [{"x": carry_m * i / steps, "y": apex * math.sin(math.pi * i / steps) - (0.2 if i == steps else 0),
+                "z": side * (i / steps) ** 2} for i in range(steps + 1)]
+        self.recs.append({
+            "ShotID": "demo-%04d" % n, "RoundID": -1, "GlobalShotNumber": n, "ClubIndex": idx,
+            "BallSpeed": ball, "TotalDistance": carry_m * (1.08 if idx < 10 else 1.03),
+            "StartingPOS": {"x": 0, "y": 0, "z": 0},
+            "activeShot": {"sd": {"tdpoint": {"x": carry_m, "y": 0, "z": side}, "isPutt": False}},
+            "GhostData": {"sp": ball, "el": launch + rng.gauss(0, 1), "az": rng.gauss(0.5, 2),
+                          "ts": spin + rng.gauss(0, 300), "sa": rng.gauss(2, 5), "mouse": False,
+                          "atShotData": {"pos": pos}},
+        })
+
+    def records(self):
+        while len(self.recs) < 14 + (time.time() - self.t0) // 9:
+            self._add()
+        return list(self.recs)
