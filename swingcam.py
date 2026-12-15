@@ -381,6 +381,9 @@ class Camera(threading.Thread):
                  "-f", "rawvideo", "tcp://127.0.0.1:%d" % motion_port])
 
     def run(self):
+        # No camera plugged in is a normal state (the rest of the sim runs without it): it is
+        # looked for again every few seconds, and said once, not on every try.
+        said = None
         while not self.stopping:
             started = time.time()
             try:
@@ -390,8 +393,13 @@ class Camera(threading.Thread):
             if self.stopping:
                 break
             self.state = "error"
-            log("camera stopped: %s" % (self.error or "ffmpeg exited"))
-            time.sleep(3 if time.time() - started > 10 else 8)
+            ran = time.time() - started > 10
+            if ran or self.error != said:
+                log("camera stopped: %s (trying again every few seconds)" % (self.error or "ffmpeg exited"))
+                said = self.error
+            if ran:
+                said = None
+            time.sleep(3 if ran else 10)
 
     def _run_once(self):
         listener = socket.socket()
@@ -424,7 +432,9 @@ class Camera(threading.Thread):
                 for f in frames:
                     self.on_frame(now, f)
         self.proc.wait()
-        self.error = " / ".join(e for e in errors if e)[-400:] or "ffmpeg exited (%s)" % self.proc.returncode
+        # "[dshow @ 0x5581...] Could not find video device": the address differs on each try
+        lines = [re.sub(r"\[[^\]]* @ 0x[0-9a-f]+\]\s*", "", e) for e in errors if e]
+        self.error = " / ".join(dict.fromkeys(lines))[-400:] or "ffmpeg exited (%s)" % self.proc.returncode
 
     def _read_motion(self, listener):
         try:
