@@ -12,6 +12,13 @@ the page where each is.
     /verify                                        mark each shot right or wrong against GSPro
     /league                                        an embedded standings page ([league] embed_url)
     /replay                                        the swing camera's slow-motion replays (swingcam_server.py)
+    /floor                                         the floor projection to cast: bay-floor's page in Play
+                                                   mode, the range practice floor in Range mode
+    /range/tv                                      the TV in Range mode: the swing camera and the stats
+    /mode      GET the mode (play / range); POST {"mode": ...} changes it (the iPad, the pages)
+    /range/shots   the range session's shots (GSPro's range, read from bay-capture's database)
+    POST /range/session {"action": "new" | "all"}   start the stats again, or show every shot
+    /floor/config  bay-floor's own /config (the hitting area and tiles), fetched here
     /manifest.webmanifest, /icon-*.png             installable as an app
     /config   the ports and settings the pages need     /health
 
@@ -20,14 +27,18 @@ Standard library only.
 """
 import json
 import sys
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+import range_data
 import scoreboard_config as cfg
 import webguard
 
-WEB = Path(__file__).resolve().parent / "web"
+ROOT = Path(__file__).resolve().parent
+WEB = ROOT / "web"
 
 # One dashboard page, one URL per tab: the page opens the tab named by the path, so reloads
 # keep the tab, Back works, and a display can bookmark /tv.
@@ -35,8 +46,10 @@ DASHBOARD = ("/", "/index.html", "/scoreboard", "/shots", "/history", "/tv", "/o
 PAGES = {**{p: "index.html" for p in DASHBOARD},
          "/verify": "verify.html", "/verify.html": "verify.html",
          "/league": "league.html", "/league.html": "league.html",
-         "/replay": "replay.html", "/replay.html": "replay.html"}
+         "/replay": "replay.html", "/replay.html": "replay.html",
+         "/floor": "floor.html", "/range/tv": "range-tv.html"}
 STATIC = {"/data.js": ("data.js", "text/javascript; charset=utf-8"),
+          "/range.js": ("range.js", "text/javascript; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
           "/icon-192.png": ("icon-192.png", "image/png"),
           "/icon-512.png": ("icon-512.png", "image/png"),
@@ -59,14 +72,111 @@ def client_config() -> dict:
                       "ops": cfg.get("ops.port"), "tv": cfg.get("tv.port"), "floor": cfg.get("floor.port"),
                       "swingcam": cfg.get("swingcam.port", 7487)},
             "league": {"embed_url": cfg.get("league.embed_url", "")},
+            "range": {"floor": cfg.get("range.floor", {}), "tv": cfg.get("range.tv", {})},
             "replay": {"speed": cfg.get("replay.speed", 0.25), "show_on_tv": cfg.get("replay.show_on_tv", True),
                        "tv_seconds": cfg.get("replay.tv_seconds", 30),
                        "tv_corner": cfg.get("replay.tv_corner", "bottom-right")}}
 
 
+def _here(p):
+    p = Path(p)
+    return p if p.is_absolute() else ROOT / p
+
+
+def make_range(demo=False):
+    return range_data.Range(
+        _here(cfg.get("range.db")), _here(cfg.get("range.state_file")),
+        clubs=cfg.get("range.clubs", {}), api_port=cfg.get("api.port"),
+        api_token=cfg.get("swingcam.api_token", ""), demo=demo or cfg.get("range.demo", False))
+
+
+RANGE = make_range()
+
+
+def floor_config() -> dict:
+    """bay-floor's /config, asked for here: its own guard lets only its page and the iPad's read
+    it. The range floor draws the hitting area from it, so the box never moves between modes."""
+    try:
+        url = "http://127.0.0.1:%d/config" % cfg.get("floor.port")
+        return {"ok": True, **json.loads(urllib.request.urlopen(url, timeout=2).read())}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+# bay-floor's page, served from here for /floor's Play mode: on this origin /floor can copy its
+# picture. Its own requests for /config, /state and /health are sent on to bay-floor (this server
+# has a /config of its own); /logo.png too.
+FLOOR_PLAY = {"/floor/play/": "/", "/floor/play/config": "/config", "/floor/play/state": "/state",
+              "/floor/play/health": "/health", "/logo.png": "/logo.png"}
+FLOOR_FETCH_SHIM = (b"<script>(() => { const f = window.fetch.bind(window); window.fetch = (u, o) => {"
+                    b" try { const url = new URL(u, location.href);"
+                    b" if (url.origin === location.origin && /^\\/(config|state|health)$/.test(url.pathname)) {"
+                    b" url.pathname = '/floor/play' + url.pathname; u = url.href; } } catch (e) {}"
+                    b" return f(u, o); }; })();</script>")
+
+
+def floor_get(path, query=""):
+    """(status, content type, body) of bay-floor's answer at `path`."""
+    url = "http://127.0.0.1:%d%s%s" % (cfg.get("floor.port"), path, "?" + query if query else "")
+    try:
+        r = urllib.request.urlopen(url, timeout=3)
+        return r.status, r.headers.get("Content-Type", "application/octet-stream"), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, "text/plain", b""
+    except Exception:
+        return 502, "text/html; charset=utf-8", (
+            b"<!doctype html><body style='background:#000'><canvas id='c' width='1920' height='1080'></canvas>"
+            b"<script>setTimeout(() => location.reload(), 5000)</script>")
+
+
 class Handler(webguard.Guard, BaseHTTPRequestHandler):
+    PEER_PORTS = (cfg.get("ipad.port", 7484),)      # the iPad's FLOOR tab switches the mode
+
     def log_message(self, fmt, *args):
         pass
+
+    def _json(self, data, status=200):
+        body = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.cors_headers()
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.cors_headers()
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n) or b"{}") if 0 <= n <= 65536 else None
+            assert isinstance(body, dict)
+        except (ValueError, AssertionError):
+            return self._json({"error": "send a JSON object"}, 400)
+        if path == "/mode":
+            try:
+                return self._json(RANGE.set_mode(body.get("mode")))
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+        if path == "/range/session":
+            if body.get("action") == "new":
+                RANGE.new_session()
+            elif body.get("action") == "all":
+                RANGE.all_shots()
+            else:
+                return self._json({"error": "action is new or all"}, 400)
+            return self._json(RANGE.shots())
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _send(self, body: bytes, ctype: str, cache="no-cache, no-store, must-revalidate"):
         self.send_response(200)
@@ -88,6 +198,23 @@ class Handler(webguard.Guard, BaseHTTPRequestHandler):
             return self._send((WEB / name).read_bytes(), ctype, cache=cache)
         if path == "/config":
             return self._send(json.dumps(client_config()).encode(), "application/json")
+        if path == "/mode":
+            return self._json(RANGE.mode())
+        if path == "/range/shots":
+            return self._json(RANGE.shots())
+        if path == "/floor/config":
+            return self._json(floor_config())
+        if path in FLOOR_PLAY:
+            status, ctype, body = floor_get(FLOOR_PLAY[path], urlparse(self.path).query)
+            if path == "/floor/play/" and status == 200:
+                body = body.replace(b"<head>", b"<head>" + FLOOR_FETCH_SHIM, 1)
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/health":
             return self._send(json.dumps({"ok": True, "pages": sorted(set(PAGES.values()))}).encode(),
                               "application/json")
@@ -107,4 +234,8 @@ if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description="Serve the dashboard pages (see the module docstring).")
     ap.add_argument("--port", type=int, help="override [server] port (a spare port for testing)")
-    serve(ap.parse_args().port)
+    ap.add_argument("--demo-range", action="store_true", help="made-up range shots, to try the range pages")
+    a = ap.parse_args()
+    if a.demo_range:
+        RANGE = make_range(demo=True)
+    serve(a.port)

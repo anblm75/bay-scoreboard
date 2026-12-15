@@ -25,6 +25,9 @@ python -m unittest discover -s tests -t .
 | `/`, `/scoreboard`, `/shots`, `/history`, `/tv`, `/ops` | the dashboard: one page, one URL per tab, so reloads keep the tab, Back works and a display can bookmark `/tv` |
 | `/verify` | shot check; `/league` | embedded standings (`[league] embed_url`) |
 | `/replay` | the swing camera's slow-motion replays (`swingcam_server.py`, below) |
+| `/floor` | the floor projection to cast, in either mode (Range practice, below) |
+| `/range/tv` | the TV in Range mode: the swing camera and the session's numbers |
+| `/mode`, `/range/shots`, `/range/session`, `/floor/config` | the Play / Range switch and the range session (below) |
 | `/manifest.webmanifest`, `/icon-*.png` | installable as an app (no browser bars, Wake Lock on TV displays) |
 | `/config` | the ports the pages talk to (bay-api, bay-capture, Ops, bay-tv, bay-floor) and the league page |
 | `/data.js` | the dashboard's data layer over `/v1` |
@@ -67,6 +70,35 @@ in `local/swingcam/`, the newest 200 kept. 20 s at 1920x1200 and 120 fps holds a
 memory; lower `buffer_seconds` if that is too much (it must outlast a drive's flight and roll).
 With an NVIDIA card, `encode = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]` takes the
 encoding off the CPU. bay-ops does not start it yet: add it to its `[services.external]`.
+
+## Range practice (Play / Range mode)
+
+Two modes, switched on the iPad's FLOOR tab, the dashboard's **Mode** button, or the range TV's
+own buttons (`POST /mode {"mode": "range"}`). The mode is kept over a restart.
+
+- **Play:** the round, as always.
+- **Range:** for GSPro's driving range.
+  - **The floor** (`/floor`) shows the club and how many balls with it, the last shot's carry, total
+    and offline, its ball speed, launch, spin and start line, and the club's averages. The white
+    hitting area, its bars, the ball ring and the target line are bay-floor's own settings, so the
+    box never moves between modes. A solid **foot alignment line** runs along the golfer's side
+    (`[range.floor] foot_offset`, else bay-floor's `[floor.aids] foot_offset` below the ball).
+  - **The TV tab** shows the swing camera big (the newest swing looping in slow motion, or the
+    camera live with `[range.tv] idle = "live"`) with the last shot, the session by club and where
+    that club's balls landed. Without the camera it says so and shows the numbers.
+
+The floor page is cast like bay-floor's (Go fullscreen once casting): open `http://<PC>:7485/floor`
+for the floor window instead of bay-floor's own address (bay-floor must still run: in Play this page
+shows bay-floor's picture, unchanged). Switching modes swaps the picture only, so the cast stays up.
+
+**Where the numbers come from:** GSPro keeps the range session in `currentRound.dat` under RoundID
+-1, and bay-capture's course collector stores each snapshot of it (`raw_round_files`). This server
+reads the newest range snapshot from bay-capture's database, read-only (`[range] db`). Carry and
+total are GSPro's own flight; offline is where the ball landed, left or right of the target line.
+**New range session** (iPad or TV) starts the averages again. GSPro names a shot's club only by
+its place in the bag: if a club comes up wrong, set it in `[range.clubs]`.
+
+`python scoreboard_server.py --demo-range` makes up shots, to try the pages without GSPro.
 
 ## The TV tab's layout
 

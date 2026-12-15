@@ -20,7 +20,36 @@ port = 7481      # the session health panel (the Ops tab)
 [tv]
 port = 7482      # bay-tv: the TV tab's picture
 [floor]
-port = 7483      # bay-floor: the Floor link
+port = 7483      # bay-floor: the Floor link, and the floor page /floor shows in Play mode
+[ipad]
+port = 7484      # bay-remote: the iPad's FLOOR tab switches between Play and Range here
+
+[range]
+# Range practice mode. Play is the round as always; Range turns the floor (/floor) into a practice
+# display (the same hitting area, a foot alignment line, the last shot and the club's averages) and
+# the TV tab into the swing camera with the session's numbers beside it (/range/tv).
+# Switch on the iPad's FLOOR tab, the scoreboard's Range button, or POST /mode.
+#
+# The shots are GSPro's own range record, which bay-capture stores: its database, read-only.
+db = "../bay-capture/mcp/gspro.sqlite"
+state_file = "local/range_state.json"   # the mode and the session start, kept over a restart
+demo = false                            # made-up shots instead (also: scoreboard_server.py --demo-range)
+# GSPro names a shot's club only by its place in the bag. If a club shows the wrong name, hit one
+# ball with it and set its number here, e.g. 21 = "9 Iron" (the number is in /range/shots, club_index).
+[range.clubs]
+
+[range.floor]
+foot_line = true          # a solid foot alignment line along the golfer's side of the hitting area
+# Where it runs: canvas px below the ball (bay-floor's [floor.aids] ball). 0 = bay-floor's
+# [floor.aids] foot_offset; the line stays on the canvas either way.
+foot_offset = 0
+foot_color = "#facc15"
+target_line = true        # the dashed target line through the ball, and the ring the ball sits in
+recent = 12               # shots drawn on the floor's dispersion picture
+
+[range.tv]
+speed = 0.25              # the swing replay's slow motion
+idle = "replay"           # between swings: "replay" loops the newest swing, "live" shows the camera
 
 [swingcam]
 # The swing camera (swingcam_server.py): a USB camera down the line behind the golfer, a
