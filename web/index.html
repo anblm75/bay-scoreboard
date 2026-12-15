@@ -711,6 +711,11 @@ td.nassau-back { border-left: 2px solid var(--accent-dim) !important; }
   background: #000;
 }
 #tv-overlay.active { display: block; }
+/* Range mode: the TV shows the swing camera and the range numbers (/range/tv) over the picture,
+   under the corner buttons. */
+#range-tv { position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; z-index: 1001; display: none; background: #123a2b; }
+#range-tv.show { display: block; }
+.tab-btn.mode-range { background: var(--accent, #f5c95c); color: #2b2205; }
 .tv-corner-btn {
   position: fixed; bottom: 14px; z-index: 1001;
   width: 56px; height: 56px; border-radius: 12px;
@@ -957,6 +962,7 @@ td.nassau-back { border-left: 2px solid var(--accent-dim) !important; }
   <!-- Full-screen button for the TV view (its overlay covers the tab bar). Fades out
        after a few idle seconds so the unattended display stays clean; any tap or
        mouse move brings it back. -->
+  <iframe id="range-tv" title="Range" src="about:blank"></iframe>
   <button id="tv-back-btn" class="tv-corner-btn" onclick="navTab('scoreboard')" title="Back to the dashboard (Esc)">✕</button>
   <button id="tv-fs-btn" class="tv-corner-btn" onclick="toggleFullscreen()" title="Full screen">⛶</button>
   <button id="tv-board-btn" class="tv-corner-btn" onclick="toggleTvBoard()" title="Show or hide the scoreboard">▤</button>
@@ -1012,6 +1018,7 @@ td.nassau-back { border-left: 2px solid var(--accent-dim) !important; }
     <a class="tab-btn" data-tab="tv"      href="/tv"      target="bay-tv"      style="text-decoration:none">TV ↗</a>
     <a class="tab-btn" data-tab="ops"     href="/ops"     target="bay-ops"     style="text-decoration:none">Ops<span id="ops-pip" class="ops-pip"></span></a>
     <a class="tab-btn" href="/replay" target="bay-replay" style="text-decoration:none">Replay ↗</a>
+    <button class="tab-btn" id="mode-btn" onclick="toggleMode()" title="Play: the round as always. Range: practice stats on the floor, the swing camera on the TV">Mode: Play</button>
     <a class="tab-btn" id="floor-link" href="#" target="bay-floor" rel="noopener" style="text-decoration:none">Floor ↗</a>
     <a class="tab-btn" href="/verify" target="gspro-verify" rel="noopener" style="text-decoration:none">Verify ↗</a>
     <button class="tab-btn" id="fs-toggle" onclick="toggleFullscreen()" title="Full screen (double-tap the TV view to toggle)">⛶ Full screen</button>
@@ -1136,6 +1143,7 @@ td.nassau-back { border-left: 2px solid var(--accent-dim) !important; }
 </div>
 
 <script src="/data.js"></script>
+<script src="/range.js"></script>
 <script>
 // Same host the page was loaded from — 'localhost' only worked on the sim PC itself;
 // another device (phone, second PC) would fetch from its own localhost and get nothing.
@@ -1303,13 +1311,39 @@ function switchTab(name, btn) {
   if (name === 'tv') {
     overlay.classList.add('active');
     startTvTab();
+    showRangeTv();
   } else {
     overlay.classList.remove('active');
     stopTvVideo();
     if (tvReplay.shownId) hideTvReplay();
     _tvRunning = false;
+    showRangeTv();
   }
 }
+
+// ── Play / Range mode ──
+// Held by this server (/mode) and switched here, on the iPad's FLOOR tab or on the range TV. In
+// Range the TV tab shows /range/tv over the picture, and the floor (/floor) the practice floor.
+let bayMode = 'play';
+function showRangeTv() {
+  const f = document.getElementById('range-tv');
+  const on = bayMode === 'range' && activeTab === 'tv';
+  if (on && f.getAttribute('src') !== '/range/tv') f.setAttribute('src', '/range/tv');
+  if (!on && f.getAttribute('src') !== 'about:blank') f.setAttribute('src', 'about:blank');
+  f.classList.toggle('show', on);
+  if (on && tvReplay.shownId) hideTvReplay();
+}
+function toggleMode() {
+  RangeData.setMode(bayMode === 'range' ? 'play' : 'range').then(m => applyBayMode(m.mode)).catch(() => {});
+}
+function applyBayMode(m) {
+  bayMode = m === 'range' ? 'range' : 'play';
+  const b = document.getElementById('mode-btn');
+  b.textContent = bayMode === 'range' ? 'Mode: Range' : 'Mode: Play';
+  b.classList.toggle('mode-range', bayMode === 'range');
+  showRangeTv();
+}
+RangeData.watchMode(applyBayMode);
 
 // ── Swing replay on the TV ──
 // The swing camera (swingcam_server.py, ports.swingcam) saves a clip of each swing. While the
@@ -1333,7 +1367,7 @@ async function pollTvReplay() {
     if (tvReplay.seen === undefined) tvReplay.seen = c?.id ?? null;   // what was there before: not news
     else if (c && c.status === 'ready' && c.id !== tvReplay.seen && Date.now() / 1000 - c.impact_at < 60) {
       tvReplay.seen = c.id;
-      if (activeTab === 'tv') showTvReplay(c);
+      if (activeTab === 'tv' && bayMode !== 'range') showTvReplay(c);
     } else if (c && c.id === tvReplay.shownId) {
       tvReplayCaption(c);                                              // GSPro's shot named it
     }
