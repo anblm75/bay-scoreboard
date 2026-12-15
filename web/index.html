@@ -373,11 +373,6 @@ tbody tr:hover td { background: var(--surface2); }
 .team-player-row .player-cell { padding-left: 26px; font-size: 12px; color: var(--text2); font-weight: 500; }
 .balls-used { font-family: var(--mono); font-size: 10px; color: var(--accent); letter-spacing: 1px; }
 
-.skins-row {
-  display: flex; gap: 12px; flex-wrap: wrap;
-  padding: 12px 0 4px;
-  align-items: center;
-}
 .skin-badge {
   display: flex; align-items: center; gap: 8px;
   background: var(--surface);
@@ -444,21 +439,7 @@ tbody tr:hover td { background: var(--surface2); }
 .ctp-dist.leader { color: #c9a227; }
 .ctp-others { font-family: var(--mono); font-size: 10px; color: var(--text3); margin-top: 2px; }
 
-/* stats row */
-.stats-row {
-  display: flex; gap: 24px; flex-wrap: wrap;
-  padding: 8px 0 4px;
-  align-items: flex-start;
-}
 
-/* pace row */
-.pace-row {
-  display: flex; gap: 10px; flex-wrap: wrap;
-  padding: 8px 0 4px;
-  align-items: flex-start;
-  border-top: 1px solid var(--border);
-  margin-top: 4px;
-}
 .pace-label {
   font-family: var(--mono); font-size: 10px; text-transform: uppercase;
   letter-spacing: .1em; color: var(--text3); align-self: center;
@@ -609,6 +590,59 @@ tbody tr:hover td { background: var(--surface2); }
 .gr-stat-row { display: flex; justify-content: space-between; align-items: center; padding: 3px 0; }
 .gr-stat-player { font-size: 12px; color: var(--text2); }
 .gr-stat-val { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--text); }
+
+/* player stats: one row per player under the card */
+.player-stats { padding: 12px 0 4px; max-width: 100%; overflow-x: auto; }
+@media (max-width: 640px) { .ps-table th, .ps-table td { padding: 6px 7px; } .ps-table td { font-size: 14px; } }
+.ps-table { width: auto; border-collapse: separate; border-spacing: 0; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.ps-table th, .ps-table td { padding: 6px 16px; text-align: center; white-space: nowrap; }
+.ps-table th { font-size: 11px; font-weight: 600; color: var(--text3); background: var(--surface2);
+  border-bottom: 1px solid var(--border); }
+.ps-table td { font-family: var(--mono); font-size: 16px; font-weight: 700; color: var(--text);
+  border-bottom: 1px solid var(--border); }
+.ps-table tr:last-child td { border-bottom: none; }
+.ps-table .ps-name { text-align: left; font-family: inherit; font-size: 14px; font-weight: 600; padding-left: 14px; }
+.ps-table .skin-count { font-size: inherit; }
+.ps-of { font-size: .7em; font-weight: 500; color: var(--text3); }
+.ps-dim { color: var(--text2) !important; font-weight: 500 !important; }
+.ps-pending { display: block; font-size: 10px; color: #c9a227; font-weight: 600; }
+.ps-table .pace-card-idle { font-size: inherit; margin: 0; }
+
+/* Scoreboard tab on a TV or laptop: use the width so four players still fit on one screen.
+   The card spans the top; stats, closest to the pin and the overlay/legend line stack on the
+   left; the live hole map takes the space to their right. */
+.sb-foot { display: flex; flex-wrap: wrap; align-items: center; column-gap: 24px; }
+.sb-foot .game-overlay-bar { padding-left: 0; padding-right: 0; }
+#live-hole-section { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+@media (min-width: 1100px) {
+  .sb-layout { display: grid; grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr; column-gap: 32px; align-items: start; }
+  .sb-layout > .scoreboard-wrap { grid-column: 1 / -1; justify-self: start; }
+  .sb-layout > .player-stats { grid-column: 1; grid-row: 2; }
+  .sb-layout > .sb-foot { grid-column: 1; grid-row: 3; max-width: 640px; }
+  .sb-layout > #live-hole-section { grid-column: 2; grid-row: 2; margin-top: 10px; padding-top: 0; border-top: none; }
+  .sb-layout > .ctp-row { grid-column: 2; grid-row: 3; }
+  .sb-layout .lhm-wrap { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+  /* closest to the pin as one-line chips: with a par-3 course every hole has one */
+  .sb-layout .ctp-row { display: grid !important; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 5px 6px; padding-top: 6px; }
+  .sb-layout .ctp-label { grid-column: 1 / -1; }
+  .sb-layout .ctp-hole { flex-direction: row; align-items: baseline; gap: 8px; min-width: 0; padding: 3px 10px;
+    white-space: nowrap; overflow: hidden; }
+  .sb-layout .ctp-hole.ctp-winner { grid-column: span 2; }
+  .sb-layout .ctp-hole-label { margin-bottom: 0; }
+  .sb-layout .ctp-entry { background: none; box-shadow: none; border: none; padding: 0; min-width: 0; }
+  .sb-layout .ctp-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+  .sb-layout .ctp-dist { font-size: 15px; }
+  .sb-layout .ctp-others { display: none; }
+}
+/* A TV whose browser zooms the page (about 1600x900 here) has less height: trim the card rows a little. */
+@media (min-width: 1100px) and (max-height: 960px) {
+  #tab-scoreboard.tab-panel { padding-top: 12px; padding-bottom: 12px; }
+  .sb-layout .score-cell, .sb-layout .score-cell-inner { height: 50px; }
+  .sb-layout .scoreboard-table thead th { padding-top: 9px; padding-bottom: 9px; }
+}
 
 /* legend */
 .legend {
@@ -1027,14 +1061,17 @@ td.nassau-back { border-left: 2px solid var(--accent-dim) !important; }
 </nav>
 
 <!-- Scoreboard tab -->
+<!-- On a TV-sized screen the pieces sit in a grid (see .sb-layout) so a 4-player round fits on one
+     screen: the card across the top, the player stats and closest to the pin under it, the live hole
+     beside them. On a phone they stack in this order. -->
 <div class="tab-panel active" id="tab-scoreboard">
+ <div class="sb-layout">
   <div class="scoreboard-wrap" id="scoreboard-container">
     <div class="empty-state"><strong>—</strong>Waiting for round data…</div>
   </div>
-  <div class="skins-row" id="skins-row" style="display:none"></div>
+  <div class="player-stats" id="player-stats" style="display:none"></div>
   <div class="ctp-row" id="ctp-row" style="display:none"></div>
-  <div class="stats-row" id="stats-row" style="display:none"></div>
-  <div class="pace-row" id="pace-row" style="display:none"></div>
+  <div class="sb-foot">
   <div class="game-overlay-bar">
     <span class="overlay-label">Overlay</span>
     <button class="game-toggle" data-game="skins"      onclick="toggleGame('skins')">Skins</button>
@@ -1049,7 +1086,9 @@ td.nassau-back { border-left: 2px solid var(--accent-dim) !important; }
     <div class="legend-item"><div class="legend-swatch" style="background:var(--bogey-bg);outline:1px solid var(--bogey-fg)"></div>Bogey</div>
     <div class="legend-item"><div class="legend-swatch" style="background:var(--double-bg);outline:1px solid var(--double-fg)"></div>Double+</div>
   </div>
-  <div id="live-hole-section" style="display:none;margin-top:20px;padding-top:16px;border-top:1px solid var(--border)"></div>
+  </div>
+  <div id="live-hole-section" style="display:none"></div>
+ </div>
 </div>
 
 <!-- Shot list tab -->
@@ -2778,7 +2817,7 @@ async function refreshScoreboard() {
 }
 
 function clearSupplementalRows() {
-  ['skins-row','ctp-row','stats-row','pace-row'].forEach(id => {
+  ['player-stats','ctp-row'].forEach(id => {
     const el = document.getElementById(id);
     if (el) { el.innerHTML = ''; el.style.display = 'none'; }
   });
@@ -3043,28 +3082,6 @@ function renderScoreboard(d) {
   html += '</tbody></table>';
   el.innerHTML = html;
 
-  // Skins row
-  const skinsRow = document.getElementById('skins-row');
-  if (d.players.length && Object.keys(d.skins_won || {}).length) {
-    let skinHtml = '<span style="font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--text3);align-self:center;">Skins</span>';
-    for (const p of d.players) {
-      const name = playerNames[String(p)] ?? playerNames[p] ?? `P${p+1}`;
-      const count = (d.skins_won || {})[String(p)] ?? 0;
-      skinHtml += `<div class="skin-badge">
-        <span class="skin-name">${name}</span>
-        <span class="skin-count${count === 0 ? ' zero' : ''}">${count}</span>
-      </div>`;
-    }
-    const pending = d.skins_pending || 0;
-    if (pending > 0) {
-      skinHtml += `<span class="skin-pending">+${pending} on table</span>`;
-    }
-    skinsRow.innerHTML = skinHtml;
-    skinsRow.style.display = 'flex';
-  } else {
-    skinsRow.style.display = 'none';
-  }
-
   // CTP row
   const ctpRow = document.getElementById('ctp-row');
   const ctpData = d.ctp || {};
@@ -3110,40 +3127,7 @@ function renderScoreboard(d) {
     ctpRow.style.display = 'none';
   }
 
-  // Stats row (GIR / FIR / Putts)
-  const statsRow = document.getElementById('stats-row');
-  const holesPlayed = d.holes ? d.holes.filter(h => {
-    return d.players.some(p => (d.scores[String(p)] || {})[h]);
-  }).length : 0;
-  const firEligible = d.fir_eligible || 0;
-
-  if (d.players.length && holesPlayed > 0) {
-    const sections = [
-      { label: 'GIR', key: 'gir', denom: holesPlayed, unit: '' },
-      { label: 'FIR', key: 'fir', denom: firEligible,  unit: '' },
-      { label: 'Putts', key: 'putts', denom: null, unit: '' },
-    ];
-    let statsHtml = '';
-    for (const sec of sections) {
-      statsHtml += `<span class="stats-label">${sec.label}</span><div class="stats-group">`;
-      for (const p of d.players) {
-        const name = playerNames[String(p)] ?? `P${p+1}`;
-        const val = (d[sec.key] || {})[String(p)] ?? 0;
-        const sub = sec.denom ? `${val}/${sec.denom}` : String(val);
-        statsHtml += `<div class="stat-card">
-          <div class="stat-card-name">${name}</div>
-          <div class="stat-card-val">${sub}</div>
-        </div>`;
-      }
-      statsHtml += '</div>';
-    }
-    statsRow.innerHTML = statsHtml;
-    statsRow.style.display = 'flex';
-  } else {
-    statsRow.style.display = 'none';
-  }
-
-  renderPaceRow(d);
+  renderPlayerStats(d);
 }
 
 // ── Shot list ──
@@ -3241,40 +3225,63 @@ function renderIdleTimers() {
     if (!t.last_fired_at) { idleEl.textContent = ''; continue; }
     const idle = (now - Date.parse(t.last_fired_at)) / 1000;
     const slow = idle > 90;  // flag if > 90s since last shot
-    idleEl.textContent = `idle ${fmtSecs(idle)}`;
+    idleEl.textContent = fmtSecs(idle);
     idleEl.className = 'pace-card-idle ' + (slow ? 'pace-idle-slow' : 'pace-idle-ok');
   }
 }
 
-function renderPaceRow(d) {
-  const paceRow = document.getElementById('pace-row');
-  const { players, player_names: pn, timers } = d;
+// One table under the card: a row per player with skins, GIR, FIR, putts and pace. It used to be four
+// rows of cards (one card per player per stat), which with four players ran past the bottom of a TV.
+// Columns only appear when they have something to say (FIR needs a par 4 or 5 played).
+function renderPlayerStats(d) {
+  const el = document.getElementById('player-stats');
+  const { players, player_names: pn = {}, timers } = d;
   timerData = timers || null;
+  if (!players.length) { el.style.display = 'none'; return; }
 
-  if (!players.length || !timers) { paceRow.style.display = 'none'; return; }
-  const hasAny = players.some(p => (timers[String(p)] || {}).shots_timed > 0);
-  if (!hasAny) { paceRow.style.display = 'none'; return; }
-
-  let html = '<span class="pace-label">Pace</span>';
+  const holesPlayed = (d.holes || []).filter(h => players.some(p => (d.scores[String(p)] || {})[h])).length;
+  const firEligible = d.fir_eligible || 0;
+  const showSkins = Object.keys(d.skins_won || {}).length > 0;
+  const showCard  = holesPlayed > 0;
+  const showPace  = !!timers && players.some(p => (timers[String(p)] || {}).shots_timed > 0);
+  if (!showSkins && !showCard && !showPace) { el.style.display = 'none'; return; }
   const isEnded = !!roundEndedAt;
-  if (isEnded) html += '<span class="pace-label" style="color:var(--accent)">FINAL</span>';
+  const pending = d.skins_pending || 0;
 
-  for (const p of players) {
-    const name = (pn||{})[String(p)] ?? `P${p+1}`;
-    const t = (timers[String(p)] || {});
-    const avg = t.avg_prep_s != null ? fmtSecs(t.avg_prep_s) : '—';
-    const max = t.max_prep_s != null ? fmtSecs(t.max_prep_s) : '—';
-    const idleEl = isEnded ? '' : `<div class="pace-card-idle pace-idle-ok" id="pace-idle-${p}"></div>`;
-    html += `<div class="pace-card">
-      <div class="pace-card-name">${name}</div>
-      <div class="pace-card-val" title="avg prep time">${avg}</div>
-      <div class="pace-card-sub">avg · max ${max}</div>
-      ${idleEl}
-    </div>`;
+  let head = '<th class="ps-name"></th>';
+  if (showSkins) head += `<th>Skins${pending > 0 ? `<span class="ps-pending">+${pending} on table</span>` : ''}</th>`;
+  if (showCard) {
+    head += '<th>GIR</th>';
+    if (firEligible) head += '<th>FIR</th>';
+    head += '<th>Putts</th>';
   }
-  paceRow.innerHTML = html;
-  paceRow.style.display = 'flex';
-  renderIdleTimers();
+  if (showPace) head += `<th title="average time over the ball">Pace${isEnded ? ' · final' : ''}</th><th>Max</th>${isEnded ? '' : '<th>Idle</th>'}`;
+
+  let rows = '';
+  for (const p of players) {
+    const k = String(p);
+    const name = pn[k] ?? `P${p+1}`;
+    let r = `<td class="ps-name">${name}</td>`;
+    if (showSkins) {
+      const n = (d.skins_won || {})[k] ?? 0;
+      r += `<td><span class="skin-count${n === 0 ? ' zero' : ''}">${n}</span></td>`;
+    }
+    if (showCard) {
+      r += `<td>${(d.gir || {})[k] ?? 0}<span class="ps-of">/${holesPlayed}</span></td>`;
+      if (firEligible) r += `<td>${(d.fir || {})[k] ?? 0}<span class="ps-of">/${firEligible}</span></td>`;
+      r += `<td>${(d.putts || {})[k] ?? 0}</td>`;
+    }
+    if (showPace) {
+      const t = timers[k] || {};
+      r += `<td>${t.avg_prep_s != null ? fmtSecs(t.avg_prep_s) : '—'}</td>`;
+      r += `<td class="ps-dim">${t.max_prep_s != null ? fmtSecs(t.max_prep_s) : '—'}</td>`;
+      if (!isEnded) r += `<td><span class="pace-card-idle pace-idle-ok" id="pace-idle-${p}"></span></td>`;
+    }
+    rows += `<tr>${r}</tr>`;
+  }
+  el.innerHTML = `<table class="ps-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  el.style.display = '';
+  if (showPace) renderIdleTimers();
 }
 
 // ── Live hole map ──
