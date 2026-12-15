@@ -65,7 +65,7 @@ class Http(unittest.TestCase):
 
     def test_config_gives_the_ports_the_pages_talk_to(self):
         c = json.loads(self.get("/config").read())
-        self.assertEqual(c["ports"], {"api": 7486, "data": 7480, "ops": 7481, "tv": 7482, "floor": 7483})
+        self.assertEqual(c["ports"], {"api": 7486, "data": 7480, "ops": 7481, "tv": 7482, "floor": 7483, "swingcam": 7487})
         self.assertIn("embed_url", c["league"])
 
     def test_the_data_layer_is_served(self):

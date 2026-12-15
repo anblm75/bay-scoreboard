@@ -22,6 +22,43 @@ port = 7482      # bay-tv: the TV tab's picture
 [floor]
 port = 7483      # bay-floor: the Floor link
 
+[swingcam]
+# The swing camera (swingcam_server.py): a USB camera down the line behind the golfer, a
+# slow-motion clip of every swing, shown on /replay and popped up on the TV tab.
+# `python swingcam_server.py --list-cameras` names the cameras and the sizes and speeds each offers.
+port = 7487
+ffmpeg = "ffmpeg"        # ffmpeg's path, if it is not on PATH (winget install Gyan.FFmpeg)
+source = ""              # "" = this system's own (dshow on Windows, v4l2 on Linux); "demo" = a made-up camera
+camera = ""              # the camera's name as --list-cameras prints it ("" = the first one found)
+video_size = ""          # e.g. "1920x1200"; "" = the largest size the camera runs at `framerate`
+framerate = 120
+rotate = 0               # 0, 90, 180 or 270: turn the picture the way the camera is mounted
+mirror = false
+# When a clip is saved:
+#   "both"   at each swing the camera sees, named by GSPro's shot when one follows; a shot whose
+#            swing the camera missed is cut from the buffer at the moment GSPro says it was hit
+#   "motion" at each swing the camera sees (GSPro's shots only name them)
+#   "shots"  for each GSPro shot only: practice swings are never saved
+trigger = "both"
+motion_threshold = 4.0   # how much movement is a swing; the replay page's Live view shows the level
+keep_practice = true     # keep swings no GSPro shot claimed (labelled "Practice swing")
+pre_seconds = 2.0        # how much of the swing before impact (takeaway and backswing)
+post_seconds = 1.5       # and after it (the follow-through)
+buffer_seconds = 20      # memory held: GSPro announces a shot only once the ball has stopped
+keep_clips = 200         # the oldest go after this many
+clips_dir = "local/swingcam"
+max_height = 0           # scale clips down to this height (0 = as the camera sends them)
+# The encoder. With an NVIDIA card: ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]
+encode = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
+page_ports = [7485, 7484]   # the scoreboard's and the iPad remote's pages may read the clips
+api_token = ""           # bay-api's [access] token, if one is set
+
+[replay]
+speed = 0.25             # slow motion: 0.25 = a quarter of real speed
+show_on_tv = true        # pop each new swing up over the TV tab's picture
+tv_seconds = 30          # for this long
+tv_corner = "bottom-right"   # or "top-right", "bottom-left", "top-left"
+
 [league]
 # A standings page to show at /league, e.g. an SGT tour's embed:
 #   'https://simulatorgolftour.com/embed/tour/<tour id>/standings/net?theme=dark'
