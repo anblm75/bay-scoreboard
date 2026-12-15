@@ -14,6 +14,7 @@ the page where each is.
     /replay                                        the swing camera's slow-motion replays (swingcam_server.py)
     /floor                                         the floor projection to cast: bay-floor's page in Play
                                                    mode, the range practice floor in Range mode
+    /range                                         the range session like the Scoreboard: the camera and every shot's numbers
     /range/tv                                      the TV in Range mode: the swing camera and the stats
     /mode      GET the mode (play / range); POST {"mode": ...} changes it (the iPad, the pages)
     /range/shots   the range session's shots (GSPro's range, read from bay-capture's database)
@@ -47,7 +48,7 @@ PAGES = {**{p: "index.html" for p in DASHBOARD},
          "/verify": "verify.html", "/verify.html": "verify.html",
          "/league": "league.html", "/league.html": "league.html",
          "/replay": "replay.html", "/replay.html": "replay.html",
-         "/floor": "floor.html", "/range/tv": "range-tv.html"}
+         "/floor": "floor.html", "/range/tv": "range-tv.html", "/range": "range.html"}
 STATIC = {"/data.js": ("data.js", "text/javascript; charset=utf-8"),
           "/range.js": ("range.js", "text/javascript; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),

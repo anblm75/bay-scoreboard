@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Range</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<!-- The range session, like the Scoreboard for a round: the swing camera and every number of
+     every range shot (/range/shots), by club and shot by shot. Tap a shot to see its swing.
+     The dashboard opens this page while the mode is Range (/mode); /range?stay keeps it open in Play. -->
+<style>
+@font-face { font-family: 'Lexend'; font-weight: 100 900; font-display: swap; src: url(/fonts/lexend.woff2) format('woff2'); }
+* { box-sizing: border-box; }
+:root {
+  --bg: #123a2b; --surface: #19493a; --surface2: #205543; --border: #2a6451; --text: #f7faf6; --text2: #d3e4da; --text3: #a3c2b2;
+  --paper: #ffffff; --paper2: #f1f6f2; --line: #dfe9e2; --ink: #163a2c; --ink2: #4d6b5d; --ink3: #86a093;
+  --sun: #f5c95c; --gold: #b9860b; --red: #d0342c; --green: #1f7a52; --radius: 14px;
+  --sans: 'Lexend', 'Segoe UI', system-ui, sans-serif;
+}
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-tap-highlight-color: transparent; }
+button { font: inherit; cursor: pointer; }
+a { color: inherit; }
+
+.top { display: flex; align-items: center; gap: 12px; padding: 12px 18px; background: #0f3225; flex-wrap: wrap;
+       box-shadow: 0 4px 18px rgba(0,0,0,.25); position: sticky; top: 0; z-index: 5; }
+.top h1 { font-size: 22px; margin: 0; font-weight: 700; }
+.top h1 span { color: var(--sun); }
+.top .sub { color: var(--text3); font-size: 14px; }
+.spacer { flex: 1; }
+.btn { border: none; border-radius: 10px; padding: 9px 14px; font-size: 15px; font-weight: 600;
+       background: rgba(255,255,255,.10); color: var(--text); text-decoration: none; }
+.btn:hover { background: rgba(255,255,255,.17); }
+.btn.on { background: var(--sun); color: #2b2205; }
+.seg { display: inline-flex; background: rgba(255,255,255,.08); border-radius: 12px; padding: 3px; }
+.seg .btn { background: none; padding: 7px 14px; }
+.seg .btn.on { background: var(--paper); color: var(--ink); }
+
+.page { padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); }
+.full { grid-column: 1 / -1; }
+
+/* the camera */
+.screen { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; aspect-ratio: 16 / 10;
+          display: flex; align-items: center; justify-content: center; }
+.screen video, .screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.tag { position: absolute; left: 12px; top: 12px; padding: 7px 12px; border-radius: 10px; background: rgba(10,30,22,.82);
+       font-size: 18px; font-weight: 700; }
+.tag small { display: block; font-size: 12px; font-weight: 400; color: var(--text2); margin-top: 2px; }
+.speedbar { position: absolute; right: 12px; top: 12px; display: flex; gap: 4px; }
+.speedbar button { border: none; border-radius: 8px; padding: 5px 9px; background: rgba(10,30,22,.82); color: var(--text2);
+                   font-size: 13px; font-weight: 600; }
+.speedbar button.on { background: var(--sun); color: #2b2205; }
+.note { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 8px; text-align: center; padding: 24px; color: var(--text2); font-size: 16px;
+        background: radial-gradient(circle at 50% 40%, #1d4d3c, #0b231a 70%); }
+.note b { color: var(--text); font-size: 22px; }
+
+/* white boards */
+.board { background: var(--paper); color: var(--ink); border-radius: var(--radius); padding: 16px 18px; }
+.board h2 { margin: 0 0 10px; font-size: 16px; font-weight: 600; color: var(--ink2); display: flex; justify-content: space-between; gap: 10px; }
+.board h2 b { color: var(--ink); }
+.big { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.big .l, .grid .l { font-size: 13px; color: var(--ink2); }
+.big .v { font-size: 46px; font-weight: 700; line-height: 1.05; }
+.big .v small, .grid .v small { font-size: 14px; font-weight: 500; color: var(--ink2); margin-left: 3px; }
+.big .v.gold { color: var(--gold); }
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 8px; padding-top: 12px; }
+.grid .v { font-size: 24px; font-weight: 700; }
+.empty { color: var(--ink2); font-size: 15px; padding: 6px 0; }
+
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { font-size: 12px; font-weight: 500; color: var(--ink2); text-align: right; padding: 6px 8px; white-space: nowrap;
+     position: sticky; top: 0; background: var(--paper); }
+td { font-size: 16px; font-weight: 600; text-align: right; padding: 9px 8px; border-top: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child, th.l, td.l { text-align: left; }
+td small { color: var(--ink2); font-weight: 400; font-size: 12px; }
+tbody tr { cursor: pointer; }
+tbody tr:hover td { background: #f3f9f5; }
+tr.sel td { background: #e3f3ea !important; }
+tr.sel td:first-child { box-shadow: inset 4px 0 0 var(--green); }
+td.cam { color: var(--green); font-size: 13px; }
+.scroll { overflow: auto; max-height: 520px; -webkit-overflow-scrolling: touch; }
+
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.chip { border: 1px solid var(--line); background: var(--paper2); color: var(--ink); border-radius: 999px; padding: 6px 12px;
+        font-size: 14px; font-weight: 600; }
+.chip.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.plot canvas { width: 100%; height: 300px; display: block; }
+.msg { color: var(--text3); font-size: 13px; }
+
+@media (max-width: 980px), (orientation: portrait) {
+  .page { grid-template-columns: 1fr; }
+  .big .v { font-size: 38px; }
+}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Range <span id="count"></span></h1>
+  <span class="sub" id="since"></span>
+  <span class="msg" id="msg"></span>
+  <div class="spacer"></div>
+  <div class="seg" title="Play: the round. Range: practice stats on the floor and the swing camera on the TV">
+    <button class="btn" data-mode="play" onclick="switchMode('play')">Play</button>
+    <button class="btn" data-mode="range" onclick="switchMode('range')">Range</button>
+  </div>
+  <button class="btn" onclick="newSession()" title="Start the averages again">New session</button>
+  <a class="btn" href="/scoreboard?stay">Scoreboard</a>
+</div>
+
+<div class="page">
+  <div>
+    <div class="screen" id="screen">
+      <video id="video" muted playsinline loop controls preload="auto" style="display:none"></video>
+      <img id="live" alt="" style="display:none">
+      <div class="tag" id="tag" style="display:none"></div>
+      <div class="speedbar" id="speedbar" style="display:none">
+        <button data-s="0.125">⅛×</button><button data-s="0.25">¼×</button><button data-s="0.5">½×</button><button data-s="1">1×</button>
+      </div>
+      <div class="note" id="note"><b>Swing camera</b><span id="note-text">Not connected yet. Once it is set up, each swing plays here in slow motion.</span></div>
+    </div>
+  </div>
+  <div class="board" id="shot" style="align-self:start"></div>
+
+  <div class="board full">
+    <h2><span>By club</span><b id="club-count"></b></h2>
+    <div class="scroll" style="max-height:none"><table id="clubs"></table></div>
+  </div>
+
+  <div class="board">
+    <h2><span>Every shot</span><label style="font-size:13px;display:flex;gap:6px;align-items:center;color:var(--ink2)">
+      <input type="checkbox" id="follow" checked> Show each new shot</label></h2>
+    <div class="chips" id="chips"></div>
+    <div class="scroll"><table id="shots"></table></div>
+  </div>
+  <div class="board plot">
+    <h2><span>Where they landed</span><b id="plot-club"></b></h2>
+    <canvas id="plot"></canvas>
+  </div>
+</div>
+
+<script src="/range.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const F = RangeData.f;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const STAY = new URLSearchParams(location.search).has('stay');
+let data = null, clips = [], SC = null, speed = 0.25, camOn = false;
+let selected = null, clubFilter = null, lastNewest = null, mode = null, shownSrc = null;
+
+const when = t => t ? new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+
+// The swing clip of a shot: GSPro's range sends no shot event, so the swing seen just before the
+// shot appeared (within 25 s).
+function clipOf(s) {
+  if (!s?.seen_at) return null;
+  let best = null;
+  for (const c of clips) {
+    if (c.status && c.status !== 'ready') continue;
+    const d = s.seen_at - c.impact_at;
+    if (d >= -5 && d <= 25 && (!best || Math.abs(d) < Math.abs(s.seen_at - best.impact_at))) best = c;
+  }
+  return best;
+}
+
+function render() {
+  const shots = (data?.shots || []).filter(s => !s.mouse);
+  const clubs = RangeData.byClub(shots);
+  $('count').textContent = shots.length ? `· ${shots.length} ${shots.length === 1 ? 'ball' : 'balls'}` : '';
+  $('since').textContent = data?.session_at ? `since ${when(data.session_at)}` : '';
+  $('msg').textContent = data?.message || (data?.demo ? 'Demo shots' : '');
+  document.querySelectorAll('.seg .btn').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+
+  const newest = shots[shots.length - 1];
+  if (newest && newest.id !== lastNewest) {
+    if ($('follow').checked || !selected) selected = newest.id;
+    lastNewest = newest.id;
+  }
+  const s = shots.find(x => x.id === selected) || newest;
+  renderShot(s, shots);
+  renderClubs(clubs, s);
+  renderShots(shots, clubs, s);
+  const plotClub = clubs.find(c => c.club === (clubFilter ?? s?.club));
+  $('plot-club').textContent = plotClub ? `${plotClub.club} · ${plotClub.n}` : '';
+  drawPlot(plotClub, s);
+  showCamera(s);
+}
+
+function renderShot(s, shots) {
+  if (!s) {
+    $('shot').innerHTML = '<h2><span>Last shot</span></h2><div class="empty">Hit a ball on GSPro\'s range and every number shows here.</div>';
+    return;
+  }
+  const n = shots.indexOf(s) + 1, latest = n === shots.length;
+  $('shot').innerHTML = `
+    <h2><span>${latest ? 'Last shot' : `Shot ${n}`}${s.seen_at ? ` · ${when(s.seen_at)}` : ''}</span><b>${esc(s.club || '')}</b></h2>
+    <div class="big">
+      <div><div class="l">Carry</div><div class="v gold">${F.yd(s.carry_yd)}<small>yd</small></div></div>
+      <div><div class="l">Total</div><div class="v">${F.yd(s.total_yd)}<small>yd</small></div></div>
+      <div><div class="l">Offline</div><div class="v">${F.side(s.offline_yd)}</div></div>
+    </div>
+    <div class="grid">
+      <div><div class="l">Ball speed</div><div class="v">${F.mph(s.ball_mph)}<small>mph</small></div></div>
+      <div><div class="l">Launch</div><div class="v">${F.deg(s.launch_deg)}</div></div>
+      <div><div class="l">Start line</div><div class="v">${F.dir(s.dir_deg)}</div></div>
+      <div><div class="l">Height</div><div class="v">${F.yd(s.apex_ft)}<small>ft</small></div></div>
+      <div><div class="l">Spin</div><div class="v">${F.rpm(s.spin_rpm)}<small>rpm</small></div></div>
+      <div><div class="l">Spin axis</div><div class="v">${F.dir(s.axis_deg)}</div></div>
+      <div><div class="l">Roll</div><div class="v">${s.total_yd != null && s.carry_yd != null ? Math.round(s.total_yd - s.carry_yd) : '–'}<small>yd</small></div></div>
+      <div><div class="l">Shape</div><div class="v">${shape(s)}</div></div>
+    </div>`;
+}
+
+// Start line and curve in words, for a right-handed golfer: axis - draws, + fades.
+function shape(s) {
+  if (s.axis_deg == null) return '–';
+  const a = s.axis_deg, d = s.dir_deg ?? 0;
+  const curve = Math.abs(a) < 2 ? 'Straight' : a < 0 ? (a < -10 ? 'Hook' : 'Draw') : (a > 10 ? 'Slice' : 'Fade');
+  const start = Math.abs(d) < 1.5 ? '' : d < 0 ? 'Pull ' : 'Push ';
+  return start + (start ? curve.toLowerCase() : curve);
+}
+
+function renderClubs(clubs, s) {
+  $('club-count').textContent = clubs.length ? `${clubs.length} ${clubs.length === 1 ? 'club' : 'clubs'}` : '';
+  $('clubs').innerHTML = !clubs.length ? '<tr><td class="l"><div class="empty">Averages by club build up as you hit.</div></td></tr>' : `
+    <thead><tr><th class="l">Club</th><th>Balls</th><th>Carry</th><th>Total</th><th>Offline</th><th>L – R</th>
+      <th>Ball mph</th><th>Launch</th><th>Spin</th><th>Height</th></tr></thead>
+    <tbody>${clubs.map(c => `<tr class="${c.club === (clubFilter ?? s?.club) ? 'sel' : ''}" onclick="pickClub(${esc(JSON.stringify(c.club))})">
+      <td class="l">${esc(c.club)}</td><td>${c.n}</td>
+      <td>${F.yd(c.carry)}${c.carry_sd != null ? ` <small>±${Math.round(c.carry_sd)}</small>` : ''}</td>
+      <td>${F.yd(c.total)}</td><td>${F.side(c.offline)}</td>
+      <td>${c.left != null ? `${F.side(c.left)} – ${F.side(c.right)}` : '–'}</td>
+      <td>${F.mph(c.ball)}</td><td>${F.deg(c.launch)}</td><td>${F.rpm(c.spin)}</td><td>${F.yd(c.apex)} <small>ft</small></td></tr>`).join('')}</tbody>`;
+}
+
+function renderShots(shots, clubs, s) {
+  $('chips').innerHTML = clubs.length < 2 ? '' : [null, ...clubs.map(c => c.club)].map(c =>
+    `<button class="chip ${c === clubFilter ? 'on' : ''}" onclick='pickClub(${JSON.stringify(c)})'>${esc(c ?? 'All clubs')}</button>`).join('');
+  const list = shots.map((x, i) => [x, i + 1]).filter(([x]) => clubFilter == null || x.club === clubFilter).reverse();
+  $('shots').innerHTML = !list.length ? '<tr><td class="l"><div class="empty">No shots yet.</div></td></tr>' : `
+    <thead><tr><th class="l">#</th><th class="l">Club</th><th>Carry</th><th>Total</th><th>Offline</th><th>Ball</th>
+      <th>Launch</th><th>Start</th><th>Spin</th><th>Axis</th><th>Height</th><th></th></tr></thead>
+    <tbody>${list.map(([x, n]) => `<tr class="${x.id === s?.id ? 'sel' : ''}" onclick="pickShot('${esc(x.id)}')">
+      <td class="l">${n}</td><td class="l">${esc(x.club || '')}</td><td>${F.yd(x.carry_yd)}</td><td>${F.yd(x.total_yd)}</td>
+      <td>${F.side(x.offline_yd)}</td><td>${F.mph(x.ball_mph)}</td><td>${F.deg(x.launch_deg)}</td><td>${F.dir(x.dir_deg)}</td>
+      <td>${F.rpm(x.spin_rpm)}</td><td>${F.dir(x.axis_deg)}</td><td>${F.yd(x.apex_ft)}</td>
+      <td class="cam">${clipOf(x) ? '▶ swing' : ''}</td></tr>`).join('')}</tbody>`;
+}
+
+function pickShot(id) { selected = id; $('follow').checked = selected === lastNewest; render(); }
+function pickClub(c) { clubFilter = clubFilter === c ? null : c; render(); }
+
+// Top-down: where each ball with the club landed, the target line up the middle; the shot shown is gold.
+function drawPlot(club, s) {
+  const cv = $('plot'), r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr);
+  const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const w = r.width, h = r.height;
+  const pts = (club?.shots || []).filter(x => x.carry_yd != null && x.offline_yd != null);
+  g.font = '400 13px Lexend, sans-serif'; g.textBaseline = 'middle';
+  if (!pts.length) { g.fillStyle = '#86a093'; g.textAlign = 'center'; g.fillText('No shots with this club yet', w / 2, h / 2); return; }
+  const carries = pts.map(x => x.carry_yd);
+  const lo = Math.max(0, Math.floor((Math.min(...carries) - 15) / 10) * 10), hi = Math.ceil((Math.max(...carries) + 10) / 10) * 10;
+  const side = Math.max(15, ...pts.map(x => Math.abs(x.offline_yd) + 5));
+  const pad = 28, X = v => w / 2 + v / side * (w / 2 - pad), Y = v => h - pad - (v - lo) / (hi - lo) * (h - 2 * pad);
+  g.strokeStyle = '#dfe9e2'; g.fillStyle = '#86a093'; g.textAlign = 'left'; g.lineWidth = 1;
+  const step = (hi - lo) > 80 ? 20 : 10;
+  for (let v = lo; v <= hi; v += step) { g.beginPath(); g.moveTo(pad, Y(v)); g.lineTo(w - 4, Y(v)); g.stroke(); g.fillText(v, 2, Y(v)); }
+  g.strokeStyle = '#1f7a52'; g.setLineDash([6, 6]); g.lineWidth = 2;
+  g.beginPath(); g.moveTo(X(0), pad / 2); g.lineTo(X(0), h - pad / 2); g.stroke(); g.setLineDash([]);
+  if (club.carry != null && club.offline != null) {
+    const sx = (club.spread ?? 0) / side * (w / 2 - pad), sy = (club.carry_sd ?? 0) / (hi - lo) * (h - 2 * pad);
+    g.fillStyle = 'rgba(31,122,82,.12)'; g.strokeStyle = 'rgba(31,122,82,.5)';
+    g.beginPath(); g.ellipse(X(club.offline), Y(club.carry), Math.max(sx, 6), Math.max(sy, 6), 0, 0, Math.PI * 2); g.fill(); g.stroke();
+  }
+  for (const x of pts) {
+    const on = x.id === s?.id;
+    g.beginPath(); g.arc(X(x.offline_yd), Y(x.carry_yd), on ? 9 : 6, 0, Math.PI * 2);
+    g.fillStyle = on ? '#f5c95c' : '#163a2c'; g.fill();
+    if (on) { g.strokeStyle = '#8a6a08'; g.lineWidth = 2; g.stroke(); }
+  }
+  g.fillStyle = '#4d6b5d'; g.textAlign = 'center'; g.fillText('L', pad + 6, h - 8); g.fillText('R', w - 10, h - 8);
+}
+
+// ── the camera: the shown shot's swing, else the newest swing, else live ──
+function showCamera(s) {
+  const c = clipOf(s) || (!s || s.id === lastNewest ? clips.find(x => !x.status || x.status === 'ready') : null);
+  const v = $('video'), img = $('live');
+  if (c) {
+    const src = `${SC}/clips/${c.id}/clip.mp4`;
+    if (shownSrc !== src) {
+      shownSrc = src;
+      img.removeAttribute('src'); img.style.display = 'none';
+      v.src = src; v.style.display = '';
+      v.onloadedmetadata = () => { v.defaultPlaybackRate = v.playbackRate = speed; v.play().catch(() => {}); };
+    }
+    $('note').style.display = 'none'; $('speedbar').style.display = '';
+    const mine = clipOf(s) === c;
+    $('tag').style.display = '';
+    $('tag').innerHTML = mine ? `${esc(s.club || 'Swing')}<small>${F.yd(s.carry_yd)} yd carry · ${F.mph(s.ball_mph)} mph · ${when(c.impact_at)}</small>`
+                              : `Newest swing<small>${when(c.impact_at)}</small>`;
+  } else if (camOn) {
+    if (shownSrc !== 'live') {
+      shownSrc = 'live';
+      v.pause(); v.removeAttribute('src'); v.style.display = 'none';
+      img.src = `${SC}/live.mjpg`; img.style.display = '';
+    }
+    $('note').style.display = 'none'; $('speedbar').style.display = 'none';
+    $('tag').style.display = ''; $('tag').innerHTML = s && s.id !== lastNewest ? 'Live<small>no swing saved for this shot</small>' : 'Live';
+  } else {
+    if (shownSrc) { v.pause(); v.removeAttribute('src'); img.removeAttribute('src'); shownSrc = null; }
+    v.style.display = 'none'; img.style.display = 'none';
+    $('tag').style.display = 'none'; $('speedbar').style.display = 'none'; $('note').style.display = '';
+  }
+}
+document.querySelectorAll('#speedbar button').forEach(b => b.onclick = () => {
+  speed = Number(b.dataset.s);
+  $('video').playbackRate = $('video').defaultPlaybackRate = speed;
+  document.querySelectorAll('#speedbar button').forEach(x => x.classList.toggle('on', x === b));
+});
+
+async function pollCamera() {
+  if (!SC) return;
+  try {
+    const [st, list] = await Promise.all([
+      fetch(`${SC}/api/status`, { cache: 'no-store' }).then(r => r.json()),
+      fetch(`${SC}/api/clips?limit=100`, { cache: 'no-store' }).then(r => r.json()),
+    ]);
+    camOn = st.camera?.state === 'running';
+    clips = list.data || [];
+    $('note-text').textContent = camOn ? '' : 'The camera is not sending pictures. Check that it is plugged in.';
+  } catch {
+    camOn = false; clips = [];
+    $('note-text').textContent = 'Not connected yet. Once it is set up, each swing plays here in slow motion.';
+  }
+}
+
+async function refresh() {
+  try { data = await RangeData.load(); } catch { $('msg').textContent = 'Waiting for the scoreboard server'; }
+  render();
+}
+async function switchMode(m) { await RangeData.setMode(m).catch(() => {}); }
+async function newSession() {
+  if (!confirmNew()) return;
+  data = await RangeData.newSession(); selected = null; lastNewest = null; render();
+}
+function confirmNew() { return (data?.shots || []).length === 0 || window.confirm('Start a new session? The averages start again (the shots stay in GSPro).'); }
+
+RangeData.watchMode(m => {
+  mode = m;
+  if (m === 'play' && !STAY) { location.href = '/scoreboard'; return; }
+  render();
+});
+
+fetch('/config', { cache: 'no-store' }).then(r => r.json()).then(cfg => {
+  if (cfg.ports?.swingcam) SC = `${location.protocol}//${location.hostname}:${cfg.ports.swingcam}`;
+  speed = cfg.range?.tv?.speed || cfg.replay?.speed || 0.25;
+  document.querySelectorAll('#speedbar button').forEach(b => b.classList.toggle('on', Number(b.dataset.s) === speed));
+  pollCamera().then(render);
+}).catch(() => {});
+refresh();
+setInterval(refresh, 2000);
+setInterval(pollCamera, 2000);
+addEventListener('resize', render);
+</script>
+</body>
+</html>
