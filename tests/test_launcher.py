@@ -1,0 +1,195 @@
+"""The sim launcher: picking screens, and a launch's steps against a stand-in PC.
+
+    python -m unittest tests.test_launcher
+"""
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("GSPRO_SCOREBOARD_CONFIG", str(Path(__file__).parent / "no_such_override.toml"))
+
+import launcher  # noqa: E402
+import scoreboard_config as cfg  # noqa: E402
+
+SCREENS = [
+    {"number": 1, "x": 0, "y": 0, "width": 1920, "height": 1080, "primary": True, "model": "Hitting projector"},
+    {"number": 2, "x": 1920, "y": 0, "width": 1920, "height": 1080, "primary": False, "model": "Floor projector"},
+    {"number": 3, "x": 3840, "y": 0, "width": 3840, "height": 2160, "primary": False, "model": "TV"},
+]
+SB = cfg.get("server.port")
+
+
+class FakePC:
+    def __init__(self, up=(), lines=(), gspro_running=False):
+        self.up = set(up)
+        self.lines = list(lines)
+        self.gspro_running = gspro_running
+        self.started, self.posts = [], []
+        self.on_start = None
+
+    def port_open(self, port, timeout=0.5):
+        return port in self.up
+
+    def command_lines(self):
+        return self.lines
+
+    def running(self, exe):
+        return self.gspro_running
+
+    def start(self, args, cwd=None, console=False):
+        self.started.append(args)
+        if self.on_start:
+            self.on_start(args)
+        return None
+
+    def stop(self, proc):
+        pass
+
+    def post(self, url, body):
+        self.posts.append((url, body))
+        return {"mode": body["mode"]} if url.endswith("/mode") else {}
+
+    def get(self, url):
+        return {"mode": "play"}
+
+    def sleep(self, s):
+        pass
+
+
+class Env(unittest.TestCase):
+    """Screens, a GSPro, a Chrome, a services script and a saved-choices file, all made up."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = Path(self.tmp.name)
+        self.gspro = t / "GSPro.exe"
+        self.chrome = t / "chrome.exe"
+        self.svc = t / "start_managed.bat"
+        for f in (self.gspro, self.chrome, self.svc):
+            f.write_text("")
+        os.environ["GSPRO_LAUNCHER_DISPLAYS"] = json.dumps(SCREENS)
+        self._saved, launcher.SAVED = launcher.SAVED, t / "launcher.json"
+        self.over = {"gspro": str(self.gspro), "chrome": str(self.chrome), "services": [str(self.svc)],
+                     "services_timeout": 0.01, "wait_for": ["server"]}
+        self._cfg = dict(cfg.CFG["launcher"])
+        cfg.CFG["launcher"].update(self.over)
+
+    def tearDown(self):
+        cfg.CFG["launcher"].clear()
+        cfg.CFG["launcher"].update(self._cfg)
+        launcher.SAVED = self._saved
+        os.environ.pop("GSPRO_LAUNCHER_DISPLAYS", None)
+        self.tmp.cleanup()
+
+
+class Screens(Env):
+    def test_resolve(self):
+        r = launcher.resolve_display
+        self.assertEqual(r("auto", SCREENS)["number"], 3)
+        self.assertEqual(r("2", SCREENS)["number"], 2)
+        self.assertEqual(r(2, SCREENS)["number"], 2)
+        self.assertEqual(r("primary", SCREENS)["number"], 1)
+        self.assertIsNone(r("off", SCREENS))
+        self.assertIsNone(r("9", SCREENS))
+        self.assertIsNone(r("auto", SCREENS[:1]))          # only the main screen: never over GSPro
+
+    def test_saved_choice_wins(self):
+        self.assertEqual(launcher.windows_wanted()["tv"]["display"], "off")
+        launcher.save_screens({"tv": 3, "floor": "2"})
+        w = launcher.windows_wanted()
+        self.assertEqual((w["floor"]["display"], w["tv"]["display"]), ("2", "3"))
+
+    def test_chrome_window_lands_on_its_screen(self):
+        args = launcher.chrome_window("chrome", "http://x/floor", "p", SCREENS[1])
+        self.assertIn("--window-position=1920,0", args)
+        self.assertIn("--window-size=1920,1080", args)
+        self.assertIn("--kiosk", args)
+
+
+class Launching(Env):
+    def test_cold_start_runs_everything_in_order(self):
+        pc = FakePC()
+        pc.on_start = lambda args: pc.up.add(SB)              # the services come up once started
+        launcher.save_screens({"floor": "2", "tv": "3"})
+        st = launcher.Launch("range", pc).run()
+        self.assertTrue(st["ok"], st)
+        self.assertEqual([s["state"] for s in st["steps"]], ["done"] * 4)
+        self.assertEqual(Path(pc.started[0][-1]).name, "start_managed.bat")
+        self.assertIn(("http://127.0.0.1:%d/mode" % SB, {"mode": "range"}), pc.posts)
+        self.assertIn(("http://127.0.0.1:%d/range/session" % SB, {"action": "new"}), pc.posts)
+        apps = [a for a in pc.started if any(x.startswith("--app=") for x in a)]
+        self.assertEqual(len(apps), 2)
+        self.assertIn("--window-position=1920,0", apps[0])
+        self.assertIn("--window-position=3840,0", apps[1])
+        self.assertEqual(pc.started[-1][0], str(self.gspro))     # GSPro last
+
+    def test_second_launch_only_switches_the_mode(self):
+        url = "http://127.0.0.1:%d/floor" % SB
+        pc = FakePC(up={SB}, lines=["chrome.exe chrome --kiosk --app=%s" % url], gspro_running=True)
+        st = launcher.Launch("play", pc).run()
+        self.assertTrue(st["ok"])
+        self.assertEqual(pc.started, [])
+        self.assertEqual(st["steps"][0]["detail"], "Already running")
+        self.assertIn("already open", st["steps"][2]["detail"])
+        self.assertNotIn("/range/session", "".join(u for u, _ in pc.posts))
+
+    def test_floor_opened_by_bay_ops_on_another_host_name_counts(self):
+        pc = FakePC(up={SB}, lines=['chrome.exe "chrome" --app="http://192.168.4.83:%d/floor"' % SB],
+                    gspro_running=True)
+        st = launcher.Launch("play", pc).run()
+        self.assertEqual(pc.started, [])
+        self.assertIn("already open", st["steps"][2]["detail"])
+
+    def test_services_that_never_answer_stop_the_launch(self):
+        pc = FakePC()
+        st = launcher.Launch("play", pc).run()
+        self.assertFalse(st["ok"])
+        self.assertEqual([s["state"] for s in st["steps"]], ["fail", "skip", "skip", "skip"])
+        self.assertFalse(any(a[0] == str(self.gspro) for a in pc.started))
+
+    def test_no_gspro_found_is_a_warning(self):
+        cfg.CFG["launcher"]["gspro"] = str(Path(self.tmp.name) / "missing.exe")
+        st = launcher.Launch("play", FakePC(up={SB})).run()
+        self.assertTrue(st["ok"])
+        self.assertEqual(st["steps"][3]["state"], "warn")
+
+
+class Window(Env):
+    def test_routes(self):
+        app = launcher.App(FakePC(up={SB}, gspro_running=True))
+        app.server = ThreadingHTTPServer(("127.0.0.1", 0), launcher.make_handler(app))
+        threading.Thread(target=app.server.serve_forever, daemon=True).start()
+        base = "http://127.0.0.1:%d" % app.server.server_address[1]
+
+        def post(path, body):
+            req = urllib.request.Request(base + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
+            return json.loads(urllib.request.urlopen(req).read())
+        try:
+            self.assertIn(b"What are we doing today", urllib.request.urlopen(base + "/").read())
+            s = json.loads(urllib.request.urlopen(base + "/state").read())
+            self.assertEqual(len(s["displays"]), 3)
+            self.assertEqual(s["windows"]["floor"]["resolved"], 3)
+            s = post("/screens", {"floor": "2", "tv": "3", "evil": "x"})
+            self.assertEqual((s["windows"]["floor"]["resolved"], s["windows"]["tv"]["resolved"]), (2, 3))
+            with self.assertRaises(urllib.error.HTTPError):
+                post("/launch", {"mode": "golf"})
+            post("/launch", {"mode": "play"})
+            for _ in range(50):
+                if app.launch.done:
+                    break
+                threading.Event().wait(0.05)
+            self.assertTrue(app.launch.ok)
+        finally:
+            app.server.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()

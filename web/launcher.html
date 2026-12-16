@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Golf Sim</title>
+<link rel="icon" href="/icon-192.png">
+<style>
+@font-face { font-family: 'Lexend'; font-weight: 100 900; font-display: swap; src: url(/fonts/lexend.woff2) format('woff2'); }
+:root {
+  --bg: #123a2b; --surface: #19493a; --surface2: #205543; --border: #2a6451;
+  --text: #f7faf6; --text2: #d3e4da; --text3: #a3c2b2; --sun: #f5c95c;
+  --paper: #ffffff; --paper2: #f1f6f2; --paper-line: #dfe9e2; --ink: #163a2c; --ink2: #4d6b5d; --ink3: #86a093;
+  --red: #d0342c; --good: #2f9e6a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: radial-gradient(1200px 700px at 50% -10%, #1d5741 0%, var(--bg) 60%); color: var(--text);
+       font-family: 'Lexend', 'Segoe UI', system-ui, sans-serif; display: flex; flex-direction: column;
+       user-select: none; overflow: hidden; }
+header { display: flex; align-items: center; gap: 14px; padding: 26px 36px 8px; }
+header img { width: 44px; height: 44px; border-radius: 12px; }
+header h1 { font-size: 26px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+header .sub { color: var(--text3); font-size: 15px; margin-left: auto; }
+main { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 8px 36px 20px; }
+.ask { font-size: 30px; font-weight: 500; margin: 0 0 22px; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.mode { position: relative; background: var(--paper); color: var(--ink); border: 0; border-radius: 22px;
+        padding: 28px 28px 26px; text-align: left; cursor: pointer; font: inherit;
+        box-shadow: 0 10px 30px rgba(0,0,0,.25); transition: transform .12s ease, box-shadow .12s ease, outline-color .12s; outline: 4px solid transparent; }
+.mode:hover, .mode:focus-visible { transform: translateY(-3px); box-shadow: 0 16px 36px rgba(0,0,0,.3); outline-color: var(--sun); }
+.mode .icon { width: 64px; height: 64px; border-radius: 18px; background: var(--paper2); display: grid; place-items: center; margin-bottom: 18px; }
+.mode .icon svg { width: 38px; height: 38px; }
+.mode h2 { font-size: 30px; font-weight: 600; margin: 0 0 6px; }
+.mode p { font-size: 17px; color: var(--ink2); margin: 0; line-height: 1.4; }
+.mode .key { position: absolute; top: 22px; right: 24px; font-size: 14px; color: var(--ink3); border: 1.5px solid var(--paper-line); border-radius: 8px; padding: 2px 9px; }
+.mode .last { position: absolute; bottom: 22px; right: 24px; font-size: 13px; font-weight: 600; color: #6a5310; background: #fdf1cf; border-radius: 999px; padding: 4px 11px; display: none; }
+.mode.is-last .last { display: inline-block; }
+footer { display: flex; align-items: center; gap: 12px; padding: 14px 36px 24px; color: var(--text3); font-size: 15px; }
+.grow { flex: 1; }
+.btn { background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 10px 18px; font: inherit; font-size: 15px; cursor: pointer; }
+.btn:hover { background: #276650; }
+.btn.primary { background: var(--sun); color: #3b2f07; border-color: var(--sun); font-weight: 600; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--text3); margin-right: 8px; vertical-align: 1px; }
+.dot.on { background: #6ee7a8; box-shadow: 0 0 0 4px rgba(110,231,168,.18); }
+
+/* progress */
+.progress { display: none; }
+.launching .modes, .launching .ask { display: none; }
+.launching .progress { display: block; }
+.progress h2 { font-size: 30px; font-weight: 500; margin: 0 0 20px; }
+.steps { background: var(--paper); color: var(--ink); border-radius: 22px; padding: 10px 26px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+.step { display: flex; align-items: center; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--paper-line); font-size: 20px; }
+.step:last-child { border-bottom: 0; }
+.step .mark { width: 34px; height: 34px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--paper2); color: var(--ink3); font-size: 18px; font-weight: 700; }
+.step .label { flex: 1; }
+.step .detail { color: var(--ink2); font-size: 15px; text-align: right; max-width: 55%; }
+.step.done .mark { background: var(--good); color: #fff; }
+.step.warn .mark { background: var(--sun); color: #3b2f07; }
+.step.fail .mark { background: var(--red); color: #fff; }
+.step.fail .detail { color: var(--red); }
+.step.skip { color: var(--ink3); }
+.step.run .mark { border: 4px solid var(--paper-line); border-top-color: var(--good); background: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.after { margin-top: 18px; display: none; gap: 12px; align-items: center; font-size: 18px; }
+.after.show { display: flex; }
+
+/* screens */
+.overlay { position: fixed; inset: 0; background: rgba(8,30,22,.72); display: none; align-items: center; justify-content: center; }
+.overlay.show { display: flex; }
+.panel { background: var(--paper); color: var(--ink); border-radius: 22px; padding: 26px 28px; width: min(760px, 92vw); box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+.panel h2 { margin: 0 0 4px; font-size: 24px; font-weight: 600; }
+.panel .hint { color: var(--ink2); margin: 0 0 16px; font-size: 15px; line-height: 1.45; }
+.screens { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.scr { background: var(--paper2); border: 1.5px solid var(--paper-line); border-radius: 14px; padding: 10px 14px; min-width: 150px; }
+.scr b { font-size: 26px; font-weight: 700; margin-right: 6px; }
+.scr small { color: var(--ink2); display: block; font-size: 13px; }
+.row { display: flex; align-items: center; gap: 14px; padding: 10px 0; border-top: 1px solid var(--paper-line); font-size: 18px; }
+.row label { flex: 1; }
+select { font: inherit; font-size: 16px; padding: 8px 12px; border-radius: 10px; border: 1.5px solid #c9d9ce; background: #fff; color: var(--ink); width: 380px; }
+.panel .btns { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+.panel .btn { background: var(--paper2); color: var(--ink); border-color: var(--paper-line); }
+.panel .btn.primary { background: var(--good); color: #fff; border-color: var(--good); }
+
+/* identify: one huge number on each screen */
+body.ident { background: var(--bg); align-items: center; justify-content: center; text-align: center; }
+.ident-n { font-size: 46vh; line-height: 1; font-weight: 700; color: var(--sun); }
+.ident-t { font-size: 5vh; color: var(--text); }
+.ident-s { font-size: 3vh; color: var(--text3); margin-top: 1vh; }
+</style>
+</head>
+<body>
+<header>
+  <img src="/icon-192.png" alt="">
+  <h1>Golf Sim</h1>
+  <span class="sub" id="status"><span class="dot"></span>Checking…</span>
+</header>
+<main id="main">
+  <p class="ask">What are we doing today?</p>
+  <div class="modes">
+    <button class="mode" data-mode="play" id="m-play">
+      <span class="key">1</span>
+      <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="#163a2c" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 21V3"/><path d="M6 4h11l-2.5 3.5L17 11H6"/><ellipse cx="11" cy="21" rx="7" ry="1.4"/></svg></div>
+      <h2>Play a round</h2>
+      <p>The course in GSPro, the scoreboard on the TV and the up-next floor.</p>
+      <span class="last">Last used</span>
+    </button>
+    <button class="mode" data-mode="range" id="m-range">
+      <span class="key">2</span>
+      <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="#163a2c" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.3" fill="#163a2c"/></svg></div>
+      <h2>Range practice</h2>
+      <p>Shot stats on the floor, the swing camera and your numbers on the TV.</p>
+      <span class="last">Last used</span>
+    </button>
+  </div>
+  <div class="progress">
+    <h2 id="p-title">Getting things ready…</h2>
+    <div class="steps" id="steps"></div>
+    <div class="after" id="after"></div>
+  </div>
+</main>
+<footer>
+  <span id="where"></span>
+  <span class="grow"></span>
+  <button class="btn" id="b-screens">Screens</button>
+  <button class="btn" id="b-close">Close</button>
+</footer>
+
+<div class="overlay" id="ov">
+  <div class="panel">
+    <h2>Screens</h2>
+    <p class="hint">Press <b>Show numbers</b> to put each screen's number on the screen itself, then choose
+      where the floor page and the TV page go. GSPro picks its own screen in its settings.</p>
+    <div class="screens" id="scr-list"></div>
+    <div class="row"><label>Floor projector page</label><select id="sel-floor"></select></div>
+    <div class="row"><label>TV page</label><select id="sel-tv"></select></div>
+    <div class="btns">
+      <button class="btn" id="b-ident">Show numbers</button>
+      <button class="btn" id="b-cancel">Cancel</button>
+      <button class="btn primary" id="b-save">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const q = new URLSearchParams(location.search);
+
+if (location.pathname === '/identify') {
+  document.body.className = 'ident';
+  document.body.innerHTML = `<div><div class="ident-n">${+q.get('n')}</div>
+    <div class="ident-t">Screen ${+q.get('n')}${q.get('main') === '1' ? ' · main screen' : ''}</div>
+    <div class="ident-s">${+q.get('w')} × ${+q.get('h')} ${(q.get('model') || '').replace(/[<>&]/g, '')}</div></div>`;
+} else {
+  let state = null, closing = false;
+  const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                         body: JSON.stringify(body || {})}).then(r => r.json());
+  const MARK = {done: '✓', warn: '!', fail: '✕', skip: '–', todo: '', run: ''};
+
+  function launch(mode) {
+    if (document.body.classList.contains('launching')) return;
+    document.body.classList.add('launching');
+    $('#p-title').textContent = mode === 'range' ? 'Setting up the range…' : 'Setting up your round…';
+    post('/launch', {mode}).then(render);
+  }
+  document.querySelectorAll('.mode').forEach(b => b.onclick = () => launch(b.dataset.mode));
+  addEventListener('keydown', e => {
+    if ($('#ov').classList.contains('show')) { if (e.key === 'Escape') $('#ov').classList.remove('show'); return; }
+    if (e.key === '1') launch('play');
+    if (e.key === '2') launch('range');
+    if (e.key === 'Escape') close();
+  });
+  function close() { if (!closing) { closing = true; post('/close').finally(() => window.close()); } }
+  $('#b-close').onclick = close;
+
+  function render(s) {
+    const L = s.launch || s;
+    if (!L || !L.steps) return;
+    $('#steps').innerHTML = L.steps.map(st => `<div class="step ${st.state}"><span class="mark">${MARK[st.state]}</span>
+      <span class="label">${st.label}</span><span class="detail">${st.detail || ''}</span></div>`).join('');
+    if (L.done) {
+      const after = $('#after');
+      after.classList.add('show');
+      if (L.ok) {
+        const n = (state && state.close_after) || 4;
+        $('#p-title').textContent = L.mode === 'range' ? 'The range is open. Enjoy!' : "You're all set. Have a great round!";
+        after.innerHTML = `<span>Closing in <b id="cd">${n}</b>…</span><span class="grow"></span><button class="btn" id="b-stay">Keep open</button>`;
+        let left = n;
+        const t = setInterval(() => { left--; const cd = $('#cd'); if (cd) cd.textContent = left; if (left <= 0) { clearInterval(t); close(); } }, 1000);
+        $('#b-stay').onclick = () => { clearInterval(t); after.innerHTML = '<button class="btn primary" id="b-again">Change mode</button>'; $('#b-again').onclick = reset; };
+      } else {
+        $('#p-title').textContent = 'Something needs a look';
+        after.innerHTML = '<button class="btn primary" id="b-retry">Try again</button><button class="btn" id="b-back">Back</button>';
+        $('#b-retry').onclick = () => { document.body.classList.remove('launching'); launch(L.mode); };
+        $('#b-back').onclick = reset;
+      }
+    }
+  }
+  function reset() { document.body.classList.remove('launching'); $('#after').classList.remove('show'); $('#after').innerHTML = ''; }
+
+  function screenName(d) { return `Screen ${d.number} · ${d.width}×${d.height}${d.primary ? ' (main)' : ''}`; }
+  function fill(sel, choice, displays, auto) {
+    const opts = [['off', "Don't open"], ...(auto ? [['auto', 'Automatic (last screen that isn\'t the main one)']] : []),
+                  ...displays.map(d => [String(d.number), screenName(d)])];
+    sel.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+    sel.value = opts.some(o => o[0] === choice) ? choice : 'off';
+  }
+  function showScreens() {
+    const ds = state.displays || [];
+    $('#scr-list').innerHTML = ds.length ? ds.map(d => `<div class="scr"><b>${d.number}</b>${d.width}×${d.height}
+      <small>${d.primary ? 'Main screen · ' : ''}${(d.model || '').replace(/[<>&]/g, '')}</small></div>`).join('')
+      : '<div class="scr">No screens found</div>';
+    const w = state.windows || {};
+    fill($('#sel-floor'), (w.floor || {}).display || 'off', ds, true);
+    fill($('#sel-tv'), (w.tv || {}).display || 'off', ds, false);
+    $('#ov').classList.add('show');
+  }
+  $('#b-screens').onclick = () => state && showScreens();
+  $('#b-cancel').onclick = () => $('#ov').classList.remove('show');
+  $('#b-ident').onclick = () => post('/identify');
+  $('#b-save').onclick = () => post('/screens', {floor: $('#sel-floor').value, tv: $('#sel-tv').value})
+    .then(s => { state = s; paint(); $('#ov').classList.remove('show'); });
+
+  function paint() {
+    const s = state;
+    $('#status').innerHTML = s.services_up ? '<span class="dot on"></span>Sim is running'
+                                          : '<span class="dot"></span>Sim is off';
+    document.querySelectorAll('.mode').forEach(b => b.classList.toggle('is-last', b.dataset.mode === s.mode));
+    const where = Object.entries(s.windows || {}).map(([n, w]) =>
+      `${n === 'tv' ? 'TV' : n[0].toUpperCase() + n.slice(1)}: ${w.resolved ? 'screen ' + w.resolved : 'off'}`);
+    $('#where').textContent = where.join(' · ');
+    if (s.launch) render(s);
+  }
+  function poll() {
+    fetch('/state').then(r => r.json()).then(s => { state = s; paint(); }).catch(() => {})
+      .finally(() => { if (!closing) setTimeout(poll, document.body.classList.contains('launching') ? 500 : 3000); });
+  }
+  poll();
+}
+</script>
+</body>
+</html>

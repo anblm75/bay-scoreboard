@@ -140,6 +140,32 @@ Wake Lock and "install as app" need a secure origin, so on each Android / DeX de
 (`http://<PC>:7485`) is added to `chrome://flags` -> "Insecure origins treated as secure". Moving
 the pages here changed that origin from `:7480`; bay-capture's old page addresses redirect here.
 
+## The sim launcher
+
+`launcher.py` is the one thing to double-click: a window in the same friendly green look that asks
+**Play a round** or **Range practice** (or press 1 / 2), then, in order:
+
+1. starts the services with bay-ops (`[launcher] services`, its `start_managed.bat`) unless the
+   scoreboard already answers, and waits for them;
+2. sets the mode (`POST /mode`; Range also starts a fresh range session);
+3. opens the floor page (`/floor`) and the TV page (`/tv`) full screen on their own screens, unless
+   they are already open;
+4. starts GSPro last, unless it is already running.
+
+Launching again while the sim is running only switches the mode. The window closes itself once
+everything is up.
+
+    powershell -ExecutionPolicy Bypass -File install_launcher.ps1   # the "Golf Sim" desktop shortcut
+    python launcher.py --list-displays    # the screens, numbered as the launcher numbers them
+    python launcher.py --identify         # each screen shows its number for 8 seconds
+    python launcher.py --mode range       # no window: straight into a mode (a scheduled task, say)
+
+Which page goes on which screen: the launcher's **Screens** button (it can flash each screen's
+number on the screen itself) saves the choice to `local/launcher.json`; the defaults are in
+`[launcher.windows.*]`. GSPro chooses its own screen in its settings. Screen positions are taken in
+real pixels; if a page lands on the wrong screen with Windows display scaling above 100%, set that
+screen's scaling to 100%. A log is kept in `local/launcher.log`.
+
 ## Demo without GSPro
 
 `python tests/run_fixtures.py --demo` in bay-capture builds a demo database and prints how to
