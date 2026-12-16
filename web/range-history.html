@@ -422,7 +422,11 @@ async function deleteSession() {
   try { await post(openId, { delete: true }); closeSession(); load(); } catch { $('msg').textContent = 'Not deleted'; }
 }
 
-function pickClub(c) { clubPick = c; render(); }
+function pickClub(c) {
+  clubPick = c; render();
+  // inside the iPad's Range tab: the TV's history shows the club tapped here
+  if (EMBED && window.parent !== window) window.parent.postMessage({ type: 'range-club', club: c }, '*');
+}
 function render() {
   const clubs = byClub(sessions);
   renderGapping(clubs);
