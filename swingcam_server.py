@@ -12,7 +12,10 @@ new swing up over the picture. How it works: swingcam.py.
     /api/clips?limit=N     the newest clips, newest first;   /api/clips/<id>   one clip
     /clips/<id>/clip.mp4   the clip (byte ranges, so Safari plays it);  /clips/<id>/poster.jpg
     /live.mjpg             the camera live, ~15 fps, for aiming it
+    /clips/<id>/key-<address|top|impact|finish>.jpg   the swing's key positions, small
     POST /api/capture      save the last few seconds now (?seconds=N)
+    POST /api/clips/<id>/drawings  {"shapes": [...]}  the lines, circles and angles drawn on it
+    POST /api/reference    {"id": ...}   the swing to compare others with (null clears it)
     /health
 """
 import json
@@ -27,7 +30,8 @@ import swingcam
 import webguard
 
 ROOT = Path(__file__).resolve().parent
-FILES = {"clip.mp4": "video/mp4", "poster.jpg": "image/jpeg"}
+FILES = {"clip.mp4": "video/mp4", "poster.jpg": "image/jpeg",
+         **{"key-%s.jpg" % k: "image/jpeg" for k in ("address", "top", "impact", "finish")}}
 
 
 def settings():
@@ -62,6 +66,7 @@ def make_handler(cam, page_ports=()):
             self.send_response(204)
             self.cors_headers()
             self.send_header("Access-Control-Allow-Methods", "GET, POST")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.send_header("Content-Length", "0")
             self.end_headers()
 
@@ -100,8 +105,25 @@ def make_handler(cam, page_ports=()):
             url = urlparse(self.path)
             q = parse_qs(url.query)
             length = int(self.headers.get("Content-Length") or 0)
-            if 0 < length <= 65536:
-                self.rfile.read(length)
+            body = self.rfile.read(length) if 0 < length <= 65536 else b""
+            parts = [p for p in url.path.split("/") if p]
+            if parts[:2] == ["api", "clips"] and len(parts) == 4 and parts[3] == "drawings":
+                try:
+                    shapes = swingcam.clean_drawings(json.loads(body or b"{}").get("shapes"))
+                except (ValueError, AttributeError):
+                    shapes = None
+                if shapes is None:
+                    return self._error(400, "Send {\"shapes\": [...]}: lines, circles and angles.")
+                meta = cam.store.update(parts[2], drawings=shapes)
+                return self._json(meta) if meta else self._error(404, "No clip with that id.")
+            if url.path == "/api/reference":
+                try:
+                    cid = json.loads(body or b"{}").get("id")
+                except (ValueError, AttributeError):
+                    return self._error(400, "Send {\"id\": ...}.")
+                if not cam.store.set_reference(cid):
+                    return self._error(404, "No clip with that id.")
+                return self._json({"reference": cam.store.reference()})
             if url.path == "/api/capture":
                 if not cam.ring.latest():
                     return self._error(503, "The camera is not sending pictures.")

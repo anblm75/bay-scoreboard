@@ -201,12 +201,14 @@ class SwingDetector:
         self.burst = None           # [start, last_above, peak_energy, peak_t]
         self.cooldown_until = 0.0
         self.history = collections.deque(maxlen=4000)      # (t, energy above the floor)
+        self.history_lock = threading.Lock()                 # read by the page and the clip writer
 
     def feed(self, t, energy):
         if self.floor is None:
             self.floor = energy
         level = max(0.0, energy - self.floor)
-        self.history.append((t, level))
+        with self.history_lock:
+            self.history.append((t, level))
         if self.burst is None:
             # the floor follows the room's own noise, only while nothing is moving
             self.floor += 0.005 * (energy - self.floor) if level < self.threshold / 2 else 0.0
@@ -225,14 +227,18 @@ class SwingDetector:
                 self.cooldown_until = t + self.cooldown_s
                 self.on_swing(b[3], b[2])
 
+    def samples(self):
+        with self.history_lock:
+            return list(self.history)
+
     def level(self, since):
         """The highest level since `since`: what the setup meter shows."""
-        return max((e for t, e in self.history if t >= since), default=0.0)
+        return max((e for t, e in self.samples() if t >= since), default=0.0)
 
     def peak_between(self, t0, t1):
         """(t, level) of the strongest motion in [t0, t1], or None if nothing moved."""
         best = None
-        for t, e in self.history:
+        for t, e in self.samples():
             if t0 <= t <= t1 and (best is None or e > best[1]):
                 best = (t, e)
         return best if best and best[1] >= self.threshold / 2 else None
@@ -310,14 +316,64 @@ def demo_graph(fps):
     slowly, comes down fast and follows through, every 12 seconds, over a still backdrop."""
     # phase p in seconds within each 12 s cycle; the swing is p = 3..5
     p = "mod(t,12)"
-    x = (f"if(between({p},3,3.9),300+({p}-3)/0.9*260,"            # backswing: right, slowly
-         f"if(between({p},3.9,4.15),560-({p}-3.9)/0.25*480,"      # downswing: left, fast
-         f"if(between({p},4.15,4.7),80+({p}-4.15)/0.55*160,300)))")  # follow-through, then address
+    # backswing eases out to a stop at the top; the downswing speeds up into impact (p = 4.15)
+    x = (f"if(between({p},3,3.9),300+260*(1-pow(1-({p}-3)/0.9,2)),"
+         f"if(between({p},3.9,4.15),560-480*pow(({p}-3.9)/0.25,2),"
+         f"if(between({p},4.15,4.7),80+160*(1-pow(1-({p}-4.15)/0.55,2)),"   # follow-through
+         f"if(between({p},4.7,6),240+({p}-4.7)/1.3*60,300))))")              # back to address
     return (f"color=c=0x1d4a37:s=640x480:r={fps},"
             "drawbox=x=0:y=380:w=640:h=100:color=0x2f6b4c:t=fill,"
             "drawbox=x=300:y=120:w=40:h=200:color=0xe8d8c0:t=fill[bg];"
             f"color=c=white:s=44x230:r={fps}[club];"
             f"[bg][club]overlay=x='{x}':y=180:eval=frame:shortest=1")
+
+
+class StreamClock:
+    """When each frame of a steady stream was taken, from when it reached us.
+
+    Frames reach this program late, and in bursts when it is busy (the pipe fills while Python
+    is elsewhere), so their arrival times jitter by tens of milliseconds: too much to time a
+    0.25 s downswing. The stream itself is steady, so frame n was taken at base + n / fps, where
+    base is the earliest any frame could have been taken: the smallest arrival - n / fps seen.
+    `fps` None: the rate is measured over the last few seconds (a camera slows down in dim
+    light), starting from `hint`. A long stall (dropped frames) starts the count again."""
+
+    def __init__(self, fps=None, window=6.0, hint=None):
+        self.fps = float(fps or hint or 0) or None
+        self.measure = fps is None
+        self.window = window
+        self.n = 0
+        self.base = None
+        self.arrivals = collections.deque()
+
+    def stamp(self, arrival):
+        if self.measure:
+            self.arrivals.append((arrival, self.n))
+            while self.arrivals[0][0] < arrival - self.window:
+                self.arrivals.popleft()
+            t0, n0 = self.arrivals[0]
+            span = arrival - t0
+            if (self.fps is None and span >= 2.0) or span >= self.window - 0.5:
+                rate = (self.n - n0) / span
+                if rate > 0 and (not self.fps or abs(rate - self.fps) / self.fps > 0.02):
+                    self._rebase(arrival, rate)
+            if self.fps is None:
+                self.n += 1
+                return arrival          # not enough to go on yet
+        ideal = self.n / self.fps
+        offset = arrival - ideal
+        if self.base is None or offset < self.base or offset - self.base > 0.3:
+            self.base = offset
+        else:
+            self.base += 0.003 / self.fps       # lets a camera clock a little fast catch up
+        self.n += 1
+        return self.base + ideal
+
+    def _rebase(self, arrival, rate):
+        """A new rate: count from here."""
+        self.fps, self.n, self.base = rate, 0, None
+        self.arrivals.clear()
+        self.arrivals.append((arrival, 0))
 
 
 class Camera(threading.Thread):
@@ -420,6 +476,7 @@ class Camera(threading.Thread):
                                          for l in self.proc.stderr], daemon=True).start()
         threading.Thread(target=self._read_motion, args=(listener,), daemon=True).start()
         splitter = JpegSplitter()
+        frame_clock = StreamClock(hint=self.s.get("framerate"))     # the camera's own rate, measured
         out = self.proc.stdout
         while True:
             chunk = out.read(65536)
@@ -430,7 +487,7 @@ class Camera(threading.Thread):
                 self.state = "running"
                 now = time.time()
                 for f in frames:
-                    self.on_frame(now, f)
+                    self.on_frame(frame_clock.stamp(now), f)
         self.proc.wait()
         # "[dshow @ 0x5581...] Could not find video device": the address differs on each try
         lines = [re.sub(r"\[[^\]]* @ 0x[0-9a-f]+\]\s*", "", e) for e in errors if e]
@@ -445,6 +502,7 @@ class Camera(threading.Thread):
             listener.close()
         size = MOTION_W * MOTION_H
         buf = bytearray()
+        clock = StreamClock(self.s.get("motion_fps", 60))    # ffmpeg's fps filter: exactly this
         with conn:
             while True:
                 data = conn.recv(65536)
@@ -454,7 +512,7 @@ class Camera(threading.Thread):
                 while len(buf) >= size:
                     frame = bytes(buf[:size])
                     del buf[:size]
-                    self.on_motion(time.time(), frame)
+                    self.on_motion(clock.stamp(time.time()), frame)
 
     def stop(self):
         self.stopping = True
@@ -545,6 +603,110 @@ def shot_summary(s):
     }.items() if v is not None}
 
 
+# ── swing analysis ──────────────────────────────────────────────────────────
+
+def _smoothed(samples, half=0.03):
+    """Each (t, level) averaged with its neighbours within `half` seconds."""
+    out, lo, hi, total = [], 0, 0, 0.0
+    for t, _ in samples:
+        while hi < len(samples) and samples[hi][0] <= t + half:
+            total += samples[hi][1]
+            hi += 1
+        while samples[lo][0] < t - half:
+            total -= samples[lo][1]
+            lo += 1
+        out.append((t, total / (hi - lo)))
+    return out
+
+
+def analyse_swing(samples, impact, t0, t1, threshold, hz=60):
+    """The swing's phases from the motion in front of the camera, as seconds into the clip.
+
+    samples: (time, motion level) pairs; impact: the moment of impact; t0..t1: the clip.
+      address  the club starts back: the last still moment before the backswing
+      top      the top of the backswing: the stillest moment shortly before impact, where the
+               club turns round
+      impact   the peak of the motion (the swing detector's own estimate)
+      finish   the body comes to rest after the follow-through
+    Tempo is backswing time : downswing time (tour players are near 3 : 1), given only when both
+    look like a real swing's. `motion` is the curve itself at `hz`, for the page to draw.
+    Returns None when there is no motion to read (the clip was cut for a shot with no camera
+    motion recorded)."""
+    pts = [(t, e) for t, e in samples if t0 - 0.2 <= t <= t1 + 0.2]
+    if len(pts) < 10:
+        return None
+    sm = _smoothed(pts)
+    quiet = max(0.15 * threshold, 0.3)
+    window = [p for p in sm if impact - 0.7 <= p[0] <= impact - 0.12]
+    top = min(window, key=lambda p: (p[1], -p[0]))[0] if window else None
+    address = None
+    if top is not None:
+        # back from the fastest part of the backswing to the stillness before it: the club is
+        # slow both at address and near the top, so start from between them
+        back = [p for p in sm if top - 2.5 <= p[0] <= top - 0.1]
+        if back:
+            fastest = max(back, key=lambda p: p[1])[0]
+            address = next((t for t, e in reversed(sm) if t < fastest and e < quiet), None)
+    after = [p for p in sm if impact + 0.05 <= p[0] <= impact + 1.2]
+    through = max(after, key=lambda p: p[1])[0] if after else impact
+    finish = next((t for t, e in sm if t > max(through, impact + 0.2) and e < quiet), None)
+
+    def at(t):
+        return None if t is None else round(min(max(t - t0, 0.0), t1 - t0), 3)
+
+    tempo = None
+    if address is not None and top is not None:
+        back, down = top - address, impact - top
+        if 0.35 <= back <= 2.5 and 0.12 <= down <= 0.7:
+            tempo = {"backswing_s": round(back, 3), "downswing_s": round(down, 3),
+                     "ratio": round(back / down, 1)}
+    curve, i = [], 0
+    for k in range(int((t1 - t0) * hz) + 1):
+        t = t0 + k / hz
+        while i + 1 < len(sm) and sm[i + 1][0] <= t:
+            i += 1
+        curve.append(round(sm[i][1], 1) if sm[i][0] <= t + 0.05 else 0.0)
+    return {"positions": {"address": at(address), "top": at(top), "impact": at(impact), "finish": at(finish)},
+            "tempo": tempo, "motion": curve, "motion_hz": hz}
+
+
+def write_stills(ffmpeg, frames, folder, indices, filters, height=360):
+    """key-<name>.jpg: the frame at each key position, small, for the page's strip."""
+    vf = ",".join(list(filters) + ["scale=-2:%d" % height])
+    for name, i in indices.items():
+        subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "mjpeg",
+                        "-i", "pipe:0", "-frames:v", "1", "-q:v", "4", "-vf", vf,
+                        str(folder / ("key-%s.jpg" % name))], input=frames[i][1], capture_output=True)
+
+
+SHAPES = {"line": 2, "circle": 2, "angle": 3}
+
+
+def clean_drawings(shapes):
+    """The drawings a page sent for a clip, checked: lines, circles and angles, their points as
+    fractions of the picture (0..1). None if they are not that."""
+    if not isinstance(shapes, list) or len(shapes) > 50:
+        return None
+    out = []
+    for sh in shapes:
+        if not isinstance(sh, dict) or sh.get("type") not in SHAPES:
+            return None
+        pts = sh.get("points")
+        if not isinstance(pts, list) or len(pts) != SHAPES[sh["type"]]:
+            return None
+        clean = []
+        for p in pts:
+            if not (isinstance(p, list) and len(p) == 2 and
+                    all(isinstance(v, (int, float)) and -0.5 <= v <= 1.5 for v in p)):
+                return None
+            clean.append([round(float(p[0]), 4), round(float(p[1]), 4)])
+        color = sh.get("color", "#f5c95c")
+        if not (isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color)):
+            return None
+        out.append({"type": sh["type"], "points": clean, "color": color})
+    return out
+
+
 # ── clips ───────────────────────────────────────────────────────────────────
 
 class ClipStore:
@@ -600,6 +762,22 @@ class ClipStore:
             self.save(meta)
             return meta
 
+    def set_reference(self, cid):
+        """The swing to compare others with: one at a time, never pruned. None clears it."""
+        with self.lock:
+            if cid is not None and not (self.clips.get(cid) or {}).get("created_at"):
+                return False
+            for m in list(self.clips.values()):
+                if m.get("reference") and m["id"] != cid:
+                    self.update(m["id"], reference=False)
+            if cid is not None:
+                self.update(cid, reference=True)
+            return True
+
+    def reference(self):
+        with self.lock:
+            return next((m["id"] for m in self.clips.values() if m.get("reference")), None)
+
     def get(self, cid):
         with self.lock:
             m = self.clips.get(cid)
@@ -613,7 +791,7 @@ class ClipStore:
 
     def prune(self):
         with self.lock:
-            old = sorted((m for m in self.clips.values() if m.get("created_at")),
+            old = sorted((m for m in self.clips.values() if m.get("created_at") and not m.get("reference")),
                          key=lambda m: m["created_at"], reverse=True)[self.keep:]
             for m in old:
                 del self.clips[m["id"]]
@@ -636,7 +814,7 @@ def encode_clip(ffmpeg, frames, fps, folder, impact_index, filters, encode_args,
     if poster.returncode:
         raise RuntimeError("poster: " + poster.stderr.decode("utf-8", "replace")[-300:])
     tmp = folder / "clip.tmp.mp4"
-    p = subprocess.run(base + ["-f", "mjpeg", "-framerate", "%.3f" % fps, "-i", "pipe:0"] +
+    p = subprocess.run(base + ["-f", "mjpeg", "-framerate", "%d" % round(fps), "-i", "pipe:0"] +
                        (["-vf", ",".join(vf)] if vf else []) + list(encode_args) +
                        ["-pix_fmt", "yuv420p", "-g", "15", "-movflags", "+faststart", "-an", str(tmp)],
                        input=data, capture_output=True)
@@ -650,7 +828,7 @@ def encode_clip(ffmpeg, frames, fps, folder, impact_index, filters, encode_args,
 DEFAULTS = {
     "ffmpeg": "ffmpeg", "source": "", "camera": "", "video_size": "", "framerate": 120,
     "rotate": 0, "mirror": False, "buffer_seconds": 20, "pre_seconds": 2.0, "post_seconds": 1.5,
-    "trigger": "both", "motion_threshold": 4.0, "motion_fps": 60, "keep_practice": True,
+    "trigger": "both", "motion_threshold": 4.0, "motion_fps": 120, "keep_practice": True,
     "keep_clips": 200, "clips_dir": "local/swingcam", "max_height": 0,
     "encode": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"],
     "shot_lag_seconds": 0.5, "match_before": 6.0, "match_after": 2.0,
@@ -676,6 +854,7 @@ class SwingCam:
         self.camera = None
         self.feed = None
         self.prev_grey = None
+        self.recent_energy = collections.deque(maxlen=3)
         self.lock = threading.Lock()
         self.jobs = []                          # clips waiting for their post-impact frames
         self.work = threading.Condition(self.lock)
@@ -690,7 +869,13 @@ class SwingCam:
     def on_motion(self, t, grey):
         prev, self.prev_grey = self.prev_grey, grey
         if prev is not None and len(prev) == len(grey):
-            self.detector.feed(t, motion_energy(prev, grey))
+            # per 1/60 s, so the threshold means the same whatever motion_fps is
+            e = motion_energy(prev, grey) * float(self.s["motion_fps"]) / 60
+            # the median of the last three: one odd frame (a flash, a dropped frame) is not a swing
+            self.recent_energy.append((t, e))
+            if len(self.recent_energy) == 3:
+                mid_t = self.recent_energy[1][0]
+                self.detector.feed(mid_t, sorted(x[1] for x in self.recent_energy)[1])
 
     def _swing(self, impact_t, level):
         self.swings_seen += 1
@@ -775,14 +960,21 @@ class SwingCam:
             return
         duration = frames[-1][0] - frames[0][0]
         fps = (len(frames) - 1) / duration if duration > 0 else float(self.s["framerate"])
+        # A whole number: ffmpeg turns 119.94 into a time base it then fills with copies of frames.
+        fps = max(1, int(round(fps)))
         if abs(fps - float(self.s["framerate"])) / float(self.s["framerate"]) < 0.06:
-            fps = float(self.s["framerate"])        # arrival jitter: the camera's own rate is exact
+            fps = int(round(float(self.s["framerate"])))     # timing wobble: the camera's own rate
         impact_index = min(range(len(frames)), key=lambda i: abs(frames[i][0] - job["impact_at"]))
         size = jpeg_size(frames[0][1]) or (0, 0)
         rot = int(self.s["rotate"]) % 180 == 90
         meta.update(fps=round(fps, 3), duration=round(len(frames) / fps, 3),
                     impact_offset=round(impact_index / fps, 3), impact_frame=impact_index,
                     width=size[1] if rot else size[0], height=size[0] if rot else size[1])
+        t0, t1 = frames[0][0], frames[-1][0]
+        analysis = analyse_swing(self.detector.samples(), job["impact_at"], t0, t1, self.detector.threshold)
+        if analysis:
+            analysis["positions"]["impact"] = meta["impact_offset"]      # the very frame the player marks
+            meta["analysis"] = analysis
         self.store.save(meta)
         folder = self.store.path(job["id"])
         started = time.time()
@@ -793,6 +985,14 @@ class SwingCam:
         except Exception as e:      # noqa: BLE001
             self.store.update(job["id"], status="failed", error=str(e)[-300:])
             raise
+        if analysis:
+            keys = {name: min(len(frames) - 1, int(round(off * fps)))
+                    for name, off in analysis["positions"].items() if off is not None}
+            try:
+                write_stills(self.s["ffmpeg"], frames, folder, keys,
+                             view_filters(self.s["rotate"], self.s["mirror"]))
+            except OSError as e:
+                log("key frames for %s: %s" % (job["id"], e))
         changes = {"status": "ready", "encode_seconds": round(time.time() - started, 2)}
         with self.lock:             # from here a shot finds the clip in the store instead
             self.jobs.remove(job)
@@ -839,6 +1039,7 @@ class SwingCam:
             "trigger": self.trigger, "rotate": int(self.s["rotate"]) % 360, "mirror": bool(self.s["mirror"]),
             "saving": len(self.jobs),
             "latest": latest[0] if latest else None, "version": self.store.version,
+            "reference": self.store.reference(),
         }
 
 

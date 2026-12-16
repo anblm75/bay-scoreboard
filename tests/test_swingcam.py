@@ -179,14 +179,95 @@ class Matching(unittest.TestCase):
         other = cam.on_shot({"id": "s6", "fired_at": now - 0.2})
         self.assertNotEqual(other, cid)
 
-    def test_old_clips_go(self):
+    def test_old_clips_go_but_not_the_reference(self):
         cam, now = self.make(keep_clips=2)
-        for k in range(4):
+        cam._swing(now - 3, 9)
+        first = self.wait(cam, 1)[0]["id"]
+        cam.store.set_reference(first)
+        for k in range(1, 4):
             cam._swing(now - 3 + k * 0.6, 9)
-        self.wait(cam, 2)
+        for _ in range(60):
+            if len([c for c in cam.store.recent() if c.get("status") == "ready"]) >= 3 and not cam.jobs:
+                break
+            time.sleep(0.05)
         time.sleep(0.2)
-        self.assertEqual(len(cam.store.recent()), 2)
-        self.assertEqual(len(list(Path(self.dir).iterdir())), 2)
+        ids = [c["id"] for c in cam.store.recent()]
+        self.assertEqual(len(ids), 3)       # the newest two, and the reference
+        self.assertIn(first, ids)
+        self.assertEqual(len(list(Path(self.dir).iterdir())), 3)
+
+
+class Analysis(unittest.TestCase):
+    """Tempo and key positions from a motion curve shaped like a real swing."""
+
+    @staticmethod
+    def swing(address=1.0, top=1.9, impact=2.15, finish=2.7, hz=120):
+        out = []
+        for i in range(int(4 * hz)):
+            t = i / hz
+            if t < address:
+                e = 0.1
+            elif t < top:            # the takeaway speeds up, then slows to a stop at the top
+                u = (t - address) / (top - address)
+                e = 0.2 + 6 * (1 - abs(2 * u - 1))
+            elif t < impact:         # the downswing speeds up into impact
+                e = 0.3 + 18 * ((t - top) / (impact - top)) ** 2
+            elif t < finish:         # the follow-through slows down
+                e = 18 * (1 - (t - impact) / (finish - impact)) + 0.1
+            else:
+                e = 0.1
+            out.append((100 + t, e))
+        return out
+
+    def test_tempo_and_positions(self):
+        a = swingcam.analyse_swing(self.swing(), 102.15, 100.0, 103.5, threshold=4)
+        p = a["positions"]
+        self.assertAlmostEqual(p["address"], 1.0, delta=0.06)
+        self.assertAlmostEqual(p["top"], 1.9, delta=0.06)
+        self.assertAlmostEqual(p["impact"], 2.15, places=3)
+        self.assertAlmostEqual(p["finish"], 2.7, delta=0.1)
+        self.assertAlmostEqual(a["tempo"]["ratio"], 0.9 / 0.25, delta=0.5)
+        self.assertEqual(len(a["motion"]), int(3.5 * 60) + 1)
+
+    def test_no_motion_no_analysis(self):
+        self.assertIsNone(swingcam.analyse_swing([], 102.0, 100.0, 103.5, 4))
+
+    def test_not_a_swing_no_tempo(self):
+        still = [(100 + i / 120, 0.1) for i in range(420)]
+        a = swingcam.analyse_swing(still, 102.0, 100.0, 103.5, 4)
+        self.assertIsNone(a["tempo"])
+
+
+class Clock(unittest.TestCase):
+    def test_bursty_arrivals_give_steady_times(self):
+        import math
+        clock = swingcam.StreamClock(120)
+        stamps = []
+        for n in range(1200):
+            taken = 50 + n / 120
+            arrival = math.ceil(taken / 0.1) * 0.1 + 0.004     # handed over ten times a second, in bursts
+            stamps.append(clock.stamp(arrival))
+        steps = [b - a for a, b in zip(stamps[200:], stamps[201:])]
+        self.assertAlmostEqual(min(steps), 1 / 120, delta=0.0005)
+        self.assertAlmostEqual(max(steps), 1 / 120, delta=0.0005)
+        self.assertAlmostEqual(stamps[-1] - (50 + 1199 / 120), 0.004, delta=0.01)
+
+    def test_the_rate_is_measured_when_not_given(self):
+        clock = swingcam.StreamClock()
+        for n in range(1000):
+            clock.stamp(10 + n / 90 + (0.02 if n % 7 == 0 else 0))
+        self.assertAlmostEqual(clock.fps, 90, delta=1)
+
+
+class Drawings(unittest.TestCase):
+    def test_only_shapes_go_through(self):
+        ok = [{"type": "line", "points": [[0.1, 0.2], [0.5, 0.6]]},
+              {"type": "angle", "points": [[0.1, 0.2], [0.5, 0.6], [0.3, 0.3]], "color": "#ff8a7d"}]
+        self.assertEqual(len(swingcam.clean_drawings(ok)), 2)
+        for bad in ([{"type": "script", "points": []}], [{"type": "line", "points": [[0, 0]]}],
+                    [{"type": "circle", "points": [[0, 0], ["x", 1]]}],
+                    [{"type": "line", "points": [[0, 0], [1, 1]], "color": "red;}"}], "nope", [{}] * 51):
+            self.assertIsNone(swingcam.clean_drawings(bad), bad)
 
 
 class Http(unittest.TestCase):
@@ -244,6 +325,28 @@ class Http(unittest.TestCase):
 
     def test_live_frame_has_its_tables(self):
         self.assertIn(swingcam.STANDARD_DHT, self.get("/live.jpg").read())
+
+    def post(self, path, body):
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), data=json.dumps(body).encode(),
+                                     method="POST")
+        return urllib.request.urlopen(req, timeout=5)
+
+    def test_drawings_are_kept_with_the_clip(self):
+        shapes = [{"type": "circle", "points": [[0.5, 0.3], [0.55, 0.3]]}]
+        self.post("/api/clips/20261215-120000-000/drawings", {"shapes": shapes})
+        clip = json.loads(self.get("/api/clips/20261215-120000-000").read())
+        self.assertEqual(clip["drawings"][0]["type"], "circle")
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.post("/api/clips/20261215-120000-000/drawings", {"shapes": [{"type": "rect"}]})
+        self.assertEqual(e.exception.code, 400)
+
+    def test_one_reference_swing(self):
+        self.assertEqual(json.loads(self.post("/api/reference", {"id": "20261215-120000-000"}).read())["reference"],
+                         "20261215-120000-000")
+        self.assertEqual(json.loads(self.get("/api/status").read())["reference"], "20261215-120000-000")
+        self.assertIsNone(json.loads(self.post("/api/reference", {"id": None}).read())["reference"])
+        with self.assertRaises(urllib.error.HTTPError):
+            self.post("/api/reference", {"id": "nope"})
 
     def test_save_now(self):
         cid = json.loads(self.get("/api/capture?seconds=1", method="POST").read())["id"]

@@ -56,6 +56,15 @@ Where the clips show:
 - **`/replay`** (the Replay ↗ tab): the player, for the iPad or a second screen. Frame by frame,
   ⅛ to real speed, a jump to impact, the shot's numbers, and the recent swings.
   `/replay?tv` is the same newest swing filling a screen with no buttons.
+- **Swing analysis** on `/replay`, worked out from the movement in front of the camera:
+  - *Tempo*: backswing and downswing times and their ratio (tour players are near 3 : 1). Also
+    on the TV pop-up, the range pages and in the list of swings.
+  - *Key positions*: address, top, impact and finish as a strip of stills (tap one to go there),
+    and marked on the scrub bar over the swing's motion curve.
+  - *Drawing*: lines (with their angle: the shaft, the swing plane, the spine), circles (around
+    the head, to see it move) and angles, kept with the clip and shown on every screen.
+  - *Compare*: two swings side by side, in step at impact. ☆ Reference makes one swing the one
+    others are compared with (it is never deleted).
 - **Live view** on `/replay` shows the camera live, to aim it, with a movement meter for setting
   `motion_threshold`.
 
