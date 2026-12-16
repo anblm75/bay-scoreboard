@@ -106,6 +106,7 @@ td.cam { color: var(--green); font-size: 13px; }
     <button class="btn" data-mode="range" onclick="switchMode('range')">Range</button>
   </div>
   <button class="btn" onclick="newSession()" title="Start the averages again">New session</button>
+  <a class="btn" href="/range/history">History</a>
   <a class="btn" href="/scoreboard?stay">Scoreboard</a>
 </div>
 
@@ -136,6 +137,7 @@ td.cam { color: var(--green); font-size: 13px; }
   </div>
   <div class="board plot">
     <h2><span>Where they landed</span><b id="plot-club"></b></h2>
+    <div class="chips" id="plot-seg"><button class="chip on" data-all="0" onclick="setPlotAll(false)">This club</button><button class="chip" data-all="1" onclick="setPlotAll(true)">All clubs</button></div>
     <canvas id="plot"></canvas>
   </div>
 </div>
@@ -148,6 +150,16 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const STAY = new URLSearchParams(location.search).has('stay');
 let data = null, clips = [], SC = null, speed = 0.25, camOn = false;
 let selected = null, clubFilter = null, lastNewest = null, mode = null, shownSrc = null;
+let plotAll = false, usual = new Map();
+function setPlotAll(v) { plotAll = v; render(); }
+async function refreshUsual() { try { usual = await RangeData.usual(30); render(); } catch { /* no history yet */ } }
+// This session's carry against the usual (the saved sessions of the last 30 days)
+function usualCell(c) {
+  const u = usual.get(c.club);
+  if (!u || u.carry == null) return '–';
+  const d = c.carry != null ? Math.round(c.carry - u.carry) : 0;
+  return `${Math.round(u.carry)}${d ? ` <small style="color:${d > 0 ? '#1f7a52' : '#d0342c'}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</small>` : ''}`;
+}
 
 const when = t => t ? new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
 
@@ -181,9 +193,11 @@ function render() {
   renderShot(s, shots);
   renderClubs(clubs, s);
   renderShots(shots, clubs, s);
+  // the landing chart: the club picked (or the shown shot's), or every club a colour each
   const plotClub = clubs.find(c => c.club === (clubFilter ?? s?.club));
-  $('plot-club').textContent = plotClub ? `${plotClub.club} · ${plotClub.n}` : '';
-  drawPlot(plotClub, s);
+  $('plot-club').textContent = plotAll ? `${clubs.length} ${clubs.length === 1 ? 'club' : 'clubs'}` : plotClub ? `${plotClub.club} · ${plotClub.n}` : '';
+  document.querySelectorAll('#plot-seg .chip').forEach(b => b.classList.toggle('on', (b.dataset.all === '1') === plotAll));
+  RangeData.drawLanding($('plot'), shots, { all: plotAll, club: plotClub?.club, highlight: s?.id });
   showCamera(s);
 }
 
@@ -224,11 +238,12 @@ function shape(s) {
 function renderClubs(clubs, s) {
   $('club-count').textContent = clubs.length ? `${clubs.length} ${clubs.length === 1 ? 'club' : 'clubs'}` : '';
   $('clubs').innerHTML = !clubs.length ? '<tr><td class="l"><div class="empty">Averages by club build up as you hit.</div></td></tr>' : `
-    <thead><tr><th class="l">Club</th><th>Balls</th><th>Carry</th><th>Total</th><th>Offline</th><th>L – R</th>
+    <thead><tr><th class="l">Club</th><th>Balls</th><th>Carry</th><th title="Your average over the last 30 days of saved sessions">Usual</th><th>Total</th><th>Offline</th><th>L – R</th>
       <th>Ball mph</th><th>Launch</th><th>Spin</th><th>Height</th></tr></thead>
     <tbody>${clubs.map(c => `<tr class="${c.club === (clubFilter ?? s?.club) ? 'sel' : ''}" onclick="pickClub(${esc(JSON.stringify(c.club))})">
       <td class="l">${esc(c.club)}</td><td>${c.n}</td>
       <td>${F.yd(c.carry)}${c.carry_sd != null ? ` <small>±${Math.round(c.carry_sd)}</small>` : ''}</td>
+      <td>${usualCell(c)}</td>
       <td>${F.yd(c.total)}</td><td>${F.side(c.offline)}</td>
       <td>${c.left != null ? `${F.side(c.left)} – ${F.side(c.right)}` : '–'}</td>
       <td>${F.mph(c.ball)}</td><td>${F.deg(c.launch)}</td><td>${F.rpm(c.spin)}</td><td>${F.yd(c.apex)} <small>ft</small></td></tr>`).join('')}</tbody>`;
@@ -250,38 +265,6 @@ function renderShots(shots, clubs, s) {
 
 function pickShot(id) { selected = id; $('follow').checked = selected === lastNewest; render(); }
 function pickClub(c) { clubFilter = clubFilter === c ? null : c; render(); }
-
-// Top-down: where each ball with the club landed, the target line up the middle; the shot shown is gold.
-function drawPlot(club, s) {
-  const cv = $('plot'), r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-  cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr);
-  const g = cv.getContext('2d'); g.scale(dpr, dpr);
-  const w = r.width, h = r.height;
-  const pts = (club?.shots || []).filter(x => x.carry_yd != null && x.offline_yd != null);
-  g.font = '400 13px Lexend, sans-serif'; g.textBaseline = 'middle';
-  if (!pts.length) { g.fillStyle = '#86a093'; g.textAlign = 'center'; g.fillText('No shots with this club yet', w / 2, h / 2); return; }
-  const carries = pts.map(x => x.carry_yd);
-  const lo = Math.max(0, Math.floor((Math.min(...carries) - 15) / 10) * 10), hi = Math.ceil((Math.max(...carries) + 10) / 10) * 10;
-  const side = Math.max(15, ...pts.map(x => Math.abs(x.offline_yd) + 5));
-  const pad = 28, X = v => w / 2 + v / side * (w / 2 - pad), Y = v => h - pad - (v - lo) / (hi - lo) * (h - 2 * pad);
-  g.strokeStyle = '#dfe9e2'; g.fillStyle = '#86a093'; g.textAlign = 'left'; g.lineWidth = 1;
-  const step = (hi - lo) > 80 ? 20 : 10;
-  for (let v = lo; v <= hi; v += step) { g.beginPath(); g.moveTo(pad, Y(v)); g.lineTo(w - 4, Y(v)); g.stroke(); g.fillText(v, 2, Y(v)); }
-  g.strokeStyle = '#1f7a52'; g.setLineDash([6, 6]); g.lineWidth = 2;
-  g.beginPath(); g.moveTo(X(0), pad / 2); g.lineTo(X(0), h - pad / 2); g.stroke(); g.setLineDash([]);
-  if (club.carry != null && club.offline != null) {
-    const sx = (club.spread ?? 0) / side * (w / 2 - pad), sy = (club.carry_sd ?? 0) / (hi - lo) * (h - 2 * pad);
-    g.fillStyle = 'rgba(31,122,82,.12)'; g.strokeStyle = 'rgba(31,122,82,.5)';
-    g.beginPath(); g.ellipse(X(club.offline), Y(club.carry), Math.max(sx, 6), Math.max(sy, 6), 0, 0, Math.PI * 2); g.fill(); g.stroke();
-  }
-  for (const x of pts) {
-    const on = x.id === s?.id;
-    g.beginPath(); g.arc(X(x.offline_yd), Y(x.carry_yd), on ? 9 : 6, 0, Math.PI * 2);
-    g.fillStyle = on ? '#f5c95c' : '#163a2c'; g.fill();
-    if (on) { g.strokeStyle = '#8a6a08'; g.lineWidth = 2; g.stroke(); }
-  }
-  g.fillStyle = '#4d6b5d'; g.textAlign = 'center'; g.fillText('L', pad + 6, h - 8); g.fillText('R', w - 10, h - 8);
-}
 
 // ── the camera: the shown shot's swing, else the newest swing, else live ──
 function showCamera(s) {
@@ -361,7 +344,9 @@ fetch('/config', { cache: 'no-store' }).then(r => r.json()).then(cfg => {
   pollCamera().then(render);
 }).catch(() => {});
 refresh();
+refreshUsual();
 setInterval(refresh, 2000);
+setInterval(refreshUsual, 60000);
 setInterval(pollCamera, 2000);
 addEventListener('resize', render);
 </script>

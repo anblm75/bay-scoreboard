@@ -38,6 +38,13 @@ DEFAULT_CLUBS = (["Driver", "2 Wood", "3 Wood", "4 Wood", "5 Wood", "7 Wood", "9
                  + ["%d Iron" % n for n in range(1, 10)]
                  + ["P Wedge", "G Wedge", "S Wedge", "L Wedge", "Putter"])
 
+# What the TV shows in Range mode, set from the iPad (every screen agrees):
+#   chart  "club": the landing chart shows the club being hit; "all": every club, a colour each
+#   tv     "live": the swing camera and this session's numbers; "history": the practice history
+#   club   the club the history opens on (None: the one being hit)
+DEFAULT_VIEW = {"chart": "club", "tv": "live", "club": None}
+VIEW_CHOICES = {"chart": ("club", "all"), "tv": ("live", "history")}
+
 _ROUND_ID = re.compile(rb'"RoundID"\s*:\s*(-?\d+)')
 
 
@@ -56,6 +63,39 @@ def snapshot_round_id(content):
     except zlib.error:
         return None
     return int(m.group(1)) if m else None
+
+
+# Club data (club speed, path, face) is only there when the launch monitor sends it to GSPro; where
+# GSPro keeps it in currentRound.dat is not known for sure, so these names are all looked for, in
+# the shot record, its GhostData, and a ClubData object in either. Check on the sim with a club-data
+# shot: /range/shots shows club_mph, path_deg and face_deg.
+_CLUB_KEYS = {"club_mph": ("ClubSpeed", "clubSpeed", "club_speed", "cs", "Speed", "SpeedAtImpact"),
+              "path_deg": ("ClubPath", "clubPath", "club_path", "Path", "path", "cp"),
+              "face_deg": ("FaceToTarget", "faceToTarget", "face_to_target", "FaceAngle", "faceAngle", "ft")}
+_CLUB_RANGE = {"club_mph": (20, 160), "path_deg": (-25, 25), "face_deg": (-25, 25)}
+
+
+def club_data(rec, ghost):
+    places = [rec, ghost]
+    for p in (rec, ghost):
+        for k in ("ClubData", "clubData", "club_data", "cd"):
+            if isinstance(p.get(k), dict):
+                places.insert(0, p[k])
+    out = {}
+    for field, names in _CLUB_KEYS.items():
+        lo, hi = _CLUB_RANGE[field]
+        out[field] = None
+        for p in places:
+            for n in names:
+                if n in ("Speed", "Path", "path", "SpeedAtImpact") and p in (rec, ghost):
+                    continue        # too general outside a ClubData object
+                v = _num(p.get(n))
+                if v is not None and lo <= v <= hi and (v != 0 or field != "club_mph"):
+                    out[field] = _r(v)
+                    break
+            if out[field] is not None:
+                break
+    return out
 
 
 def parse_shot(rec, club_name):
@@ -102,6 +142,7 @@ def parse_shot(rec, club_name):
         "offline_yd": _r(offline * M_TO_YD if offline is not None else None),
         "apex_ft": _r(apex * M_TO_FT if apex is not None else None, 0),
         "mouse": bool(g.get("mouse")),
+        **club_data(rec, g),
     }
 
 
@@ -111,7 +152,8 @@ class State:
     def __init__(self, path):
         self.path = Path(path)
         self.lock = threading.Lock()
-        self.data = {"mode": "play", "mode_at": None, "hidden": [], "session_at": None, "clubs": {}}
+        self.data = {"mode": "play", "mode_at": None, "hidden": [], "session_at": None, "clubs": {},
+                     "view": dict(DEFAULT_VIEW)}
         try:
             saved = json.loads(self.path.read_text(encoding="utf-8"))
             if saved.get("mode") in MODES:
@@ -137,7 +179,8 @@ class State:
 class Range:
     """GSPro's range shots, from bay-capture's database (or made up, for the demo)."""
 
-    def __init__(self, db_path, state_path, clubs=None, api_port=None, api_token="", demo=False):
+    def __init__(self, db_path, state_path, clubs=None, api_port=None, api_token="", demo=False, history=None):
+        self.history = history          # range_history.History: each session's summary is saved there
         self.db_path = Path(db_path) if db_path else None
         self.state = State(state_path)
         self.clubs = {int(k): v for k, v in (clubs or {}).items() if str(k).lstrip("-").isdigit()}
@@ -247,7 +290,11 @@ class Range:
                     s["seen_at"] = self.seen.get(s["id"])
                     out.append(s)
             out.sort(key=lambda s: (s["n"] is None, s["n"] or 0))
-            return {"mode": self.state.get("mode"), "shots": out, "message": self.message,
+            # the session is named by its first shot; it is saved to the history as it goes
+            key = next((s["id"] for s in out if not s["mouse"]), None)
+            if self.history and key:
+                self.history.offer(key, out)
+            return {"history_key": key,"mode": self.state.get("mode"), "shots": out, "message": self.message,
                     "session_at": self.state.get("session_at"), "hidden": len(hidden),
                     "snapshot_at": self.snapshot_at, "demo": self.demo}
 
@@ -262,6 +309,23 @@ class Range:
     def all_shots(self):
         with self.lock:
             return self.state.update(hidden=[], session_at=None)
+
+    def view(self):
+        return {**DEFAULT_VIEW, **(self.state.get("view") or {})}
+
+    def set_view(self, changes):
+        v = self.view()
+        for k, val in changes.items():
+            if k in VIEW_CHOICES:
+                if val not in VIEW_CHOICES[k]:
+                    raise ValueError("%s is one of %s" % (k, ", ".join(VIEW_CHOICES[k])))
+                v[k] = val
+            elif k == "club":
+                if val is not None and (not isinstance(val, str) or len(val) > 40):
+                    raise ValueError("club is a club name or null")
+                v[k] = val
+        self.state.update(view=v)
+        return v
 
     def mode(self):
         return {"mode": self.state.get("mode"), "mode_at": self.state.get("mode_at")}
@@ -300,6 +364,8 @@ class _Demo:
             "ShotID": "demo-%04d" % n, "RoundID": -1, "GlobalShotNumber": n, "ClubIndex": idx,
             "BallSpeed": ball, "TotalDistance": carry_m * (1.08 if idx < 10 else 1.03),
             "StartingPOS": {"x": 0, "y": 0, "z": 0},
+            "ClubData": {"Speed": round(ball / (1.46 if idx < 10 else 1.36), 1), "Path": round(rng.gauss(1, 2.5), 1),
+                         "FaceToTarget": round(rng.gauss(0.5, 2), 1)},
             "activeShot": {"sd": {"tdpoint": {"x": carry_m, "y": 0, "z": side}, "isPutt": False}},
             "GhostData": {"sp": ball, "el": launch + rng.gauss(0, 1), "az": rng.gauss(0.5, 2),
                           "ts": spin + rng.gauss(0, 300), "sa": rng.gauss(2, 5), "mouse": False,

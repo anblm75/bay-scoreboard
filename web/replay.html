@@ -269,6 +269,7 @@ body.tv .chip .val { font-size: 30px; }
 
 <script>
 const TV = new URLSearchParams(location.search).has('tv');
+let WANT = new URLSearchParams(location.search).get('clip');    // /replay?clip=<id>: open that swing (the practice history's ★ links)
 if (TV) document.body.classList.add('tv');
 const SPEEDS = [[0.125, '⅛'], [0.25, '¼'], [0.5, '½'], [1, '1×']];
 const $ = id => document.getElementById(id);
@@ -652,7 +653,15 @@ async function poll() {
       version = status.version;
       clips = (await (await fetch(`${SC}/api/clips?limit=60`, { cache: 'no-store' })).json()).data;
       const newest = clips[0];
-      if (newest && (TV || $('follow').checked) && !live && newest.id !== latestSeen) { showLatest(); viewApplied = ''; }
+      if (WANT && !TV) {
+        const want = WANT; WANT = null;
+        let c = clips.find(x => x.id === want);
+        if (!c) {
+          try { const r = await fetch(`${SC}/api/clips/${encodeURIComponent(want)}`, { cache: 'no-store' }); if (r.ok) { c = await r.json(); c = c.data || c; if (c?.id) clips.push(c); else c = null; } } catch { c = null; }
+        }
+        if (c) { $('follow').checked = false; latestSeen = newest?.id; load(c); }
+      }
+      else if (newest && (TV || $('follow').checked) && !live && newest.id !== latestSeen) { showLatest(); viewApplied = ''; }
       else if (current && !live) { const c = clips.find(x => x.id === current.id); if (c) load(c); }
       if (newest) latestSeen = newest.id;
       if (other) other = clips.find(x => x.id === other.id) || other;

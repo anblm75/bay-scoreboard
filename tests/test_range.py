@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("GSPRO_SCOREBOARD_CONFIG", str(Path(__file__).parent / "no_such_override.toml"))
 
 import range_data  # noqa: E402
+import range_history  # noqa: E402
 import scoreboard_server  # noqa: E402
 
 
@@ -157,7 +158,8 @@ class Http(unittest.TestCase):
         d = Path(cls.dir.name)
         make_db(d / "gspro.sqlite", [("currentRound.dat", [record(1), record(2)])])
         cls.saved = scoreboard_server.RANGE
-        scoreboard_server.RANGE = range_data.Range(d / "gspro.sqlite", d / "state.json")
+        cls.history = range_history.History(d / "history.sqlite")
+        scoreboard_server.RANGE = range_data.Range(d / "gspro.sqlite", d / "state.json", history=cls.history)
         cls.floor = ThreadingHTTPServer(("127.0.0.1", 0), FakeFloor)
         threading.Thread(target=cls.floor.serve_forever, daemon=True).start()
         cls.saved_floor = scoreboard_server.cfg.CFG["floor"]["port"]
@@ -212,6 +214,30 @@ class Http(unittest.TestCase):
         out = json.loads(self.call("/range/session", {"action": "new"}).read())
         self.assertEqual(out["shots"], [])
         self.call("/range/session", {"action": "all"})
+
+    def test_view_is_set_from_the_ipad(self):
+        out = json.loads(self.call("/range/view", {"chart": "all", "tv": "history"}, origin="http://127.0.0.1:7484").read())
+        self.assertEqual((out["chart"], out["tv"]), ("all", "history"))
+        self.assertEqual(json.loads(self.call("/range/view").read())["chart"], "all")
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call("/range/view", {"chart": "sideways"})
+        self.assertEqual(e.exception.code, 400)
+        self.call("/range/view", {"chart": "club", "tv": "live"})
+
+    def test_history_routes(self):
+        sid = self.history.save("k1", [{"id": i, "club": "7 Iron", "club_index": 19, "carry_yd": 150 + i,
+                                        "offline_yd": 2, "mouse": False} for i in range(4)], clips=[])
+        self.assertIn(b"Practice history", self.call("/range/history").read())
+        out = json.loads(self.call("/range/history/sessions?days=30").read())
+        self.assertEqual([s["id"] for s in out["sessions"]], [sid])
+        self.assertEqual(out["sessions"][0]["clubs"][0]["carry"], 151.5)
+        self.call("/range/history/sessions/%d" % sid, {"note": "worked on takeaway"})
+        self.assertEqual(self.history.session(sid)["note"], "worked on takeaway")
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call("/range/history/sessions/%d" % sid, {"nope": 1})
+        self.assertEqual(e.exception.code, 400)
+        self.call("/range/history/sessions/%d" % sid, {"delete": True})
+        self.assertIsNone(self.history.session(sid))
 
     def test_floor_config_and_page_come_from_bay_floor(self):
         fc = json.loads(self.call("/floor/config").read())
