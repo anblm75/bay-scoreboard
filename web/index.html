@@ -1425,6 +1425,7 @@ function tvReplayCaption(c) {
   if (s?.ball_speed_mph != null) bits.push(`${Math.round(s.ball_speed_mph)} mph ball`);
   if (s?.carry_yd != null) bits.push(`${Math.round(s.carry_yd)} yd carry`);
   if (s?.club_path_deg != null) bits.push(`path ${s.club_path_deg > 0 ? '+' : ''}${s.club_path_deg.toFixed(1)}°`);
+  if (c.analysis?.tempo) bits.push(`tempo ${c.analysis.tempo.ratio} : 1`);
   box.querySelector('.stats').textContent = bits.join(' · ');
 }
 function showTvReplay(c) {

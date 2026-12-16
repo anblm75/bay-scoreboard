@@ -39,8 +39,13 @@ button { font: inherit; cursor: pointer; }
 .stage { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .screen { position: relative; flex: 1; min-height: 240px; background: #000; border-radius: var(--radius);
           overflow: hidden; display: flex; align-items: center; justify-content: center; }
-.screen video, .screen img.live, .screen img.poster { max-width: 100%; max-height: 100%; width: 100%; height: 100%;
+.pane { position: relative; flex: 1; height: 100%; min-width: 0; display: flex; align-items: center; justify-content: center; }
+.pane + .pane { border-left: 2px solid rgba(255,255,255,.25); }
+.pane video, .pane img.live { max-width: 100%; max-height: 100%; width: 100%; height: 100%;
           object-fit: contain; display: block; }
+.pane svg.draw { position: absolute; overflow: visible; pointer-events: none; }
+.pane svg.draw.tool { pointer-events: auto; cursor: crosshair; touch-action: none; }
+.pane svg text { font: 600 15px var(--sans); paint-order: stroke; stroke: rgba(0,0,0,.75); stroke-width: 4px; fill: #fff; }
 .screen .tag { position: absolute; left: 14px; top: 14px; padding: 8px 14px; border-radius: 10px;
                background: rgba(10,30,22,.78); font-size: 20px; font-weight: 700; max-width: calc(100% - 140px); }
 .screen .tag small { display: block; font-size: 13px; font-weight: 400; color: var(--text2); margin-top: 2px; }
@@ -69,11 +74,34 @@ button { font: inherit; cursor: pointer; }
 .controls .btn { min-width: 52px; padding: 10px 12px; }
 .scrub { position: relative; flex: 1; min-width: 200px; height: 44px; display: flex; align-items: center; }
 .scrub input { width: 100%; margin: 0; accent-color: var(--accent); height: 30px; }
-.scrub .impact { position: absolute; top: 2px; width: 3px; height: 10px; background: var(--red); border-radius: 2px;
-                 pointer-events: none; transform: translateX(-1px); }
+.scrub canvas { position: absolute; left: 0; right: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.scrub .mark { position: absolute; top: 0; transform: translateX(-50%); font-size: 10px; font-weight: 700;
+               color: var(--accent); pointer-events: none; }
+.scrub .mark.impact { color: #ff8a7d; }
 .frame { font-size: 14px; color: var(--text2); min-width: 128px; text-align: right; font-variant-numeric: tabular-nums; }
 .speeds { display: flex; gap: 4px; }
 
+.analysis { display: flex; gap: 12px; flex-wrap: wrap; align-items: stretch; }
+.tempo { background: var(--paper); color: var(--ink); border-radius: var(--radius); padding: 10px 14px; min-width: 250px; flex: 0 1 300px; }
+.tempo .lab { font-size: 12px; color: var(--ink2); }
+.tempo .big { font-size: 30px; font-weight: 700; line-height: 1.15; }
+.tempo .big small { font-size: 14px; font-weight: 500; color: var(--ink2); margin-left: 6px; }
+.tempo .split { display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin: 8px 0 6px; }
+.tempo .split .b { background: #8fc4aa; } .tempo .split .d { background: var(--green); }
+.tempo .sub { font-size: 13px; color: var(--ink2); }
+.tempo .vs { font-size: 13px; color: var(--ink); margin-top: 4px; font-weight: 600; }
+.keys { display: flex; gap: 8px; flex: 1 1 360px; min-width: 0; }
+.key { flex: 1; min-width: 0; background: var(--surface); border-radius: 10px; padding: 6px; cursor: pointer; text-align: center;
+       border: 2px solid transparent; }
+.key.on { border-color: var(--accent); }
+.key img { width: 100%; height: 86px; object-fit: contain; background: #000; border-radius: 6px; display: block; }
+.key .n { font-size: 13px; font-weight: 600; margin-top: 4px; }
+.key .t { font-size: 11px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tools .sep { width: 1px; align-self: stretch; background: rgba(255,255,255,.15); margin: 0 4px; }
+.tools .hint { font-size: 13px; color: var(--text2); }
+.item .badge { font-size: 11px; font-weight: 700; border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
+.item .badge.ref { background: #fff1c7; color: #8a6510; } .item .badge.cmp { background: #dff1e7; color: var(--green); }
 .list { background: var(--paper); color: var(--ink); border-radius: var(--radius); display: flex;
         flex-direction: column; min-height: 0; overflow: hidden; }
 .list .head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px; }
@@ -100,7 +128,7 @@ button { font: inherit; cursor: pointer; }
 }
 
 /* The TV: the newest swing, as big as it goes, and its numbers */
-body.tv .top, body.tv .controls, body.tv .list { display: none; }
+body.tv .top, body.tv .controls, body.tv .list, body.tv .analysis, body.tv .tools { display: none; }
 body.tv .layout { grid-template-columns: 1fr; height: 100%; padding: 0; }
 body.tv .stage { gap: 0; position: relative; }
 body.tv .screen { border-radius: 0; }
@@ -126,10 +154,17 @@ body.tv .chip .val { font-size: 30px; }
 <div class="layout">
   <section class="stage">
     <div class="screen" id="screen">
-      <video id="video" muted playsinline loop preload="auto"></video>
-      <img id="live" class="live" alt="" style="display:none">
-      <div class="tag" id="tag" style="display:none"></div>
-      <div class="speed" id="speed-badge" style="display:none"></div>
+      <div class="pane" id="pane-a">
+        <video id="video" muted playsinline loop preload="auto"></video>
+        <img id="live" class="live" alt="" style="display:none">
+        <svg class="draw" id="draw"></svg>
+        <div class="tag" id="tag" style="display:none"></div>
+        <div class="speed" id="speed-badge" style="display:none"></div>
+      </div>
+      <div class="pane" id="pane-b" style="display:none">
+        <video id="video-b" muted playsinline preload="auto"></video>
+        <div class="tag" id="tag-b"></div>
+      </div>
       <div class="note" id="note"><b>No swings yet</b>Take a swing: it shows up here, in slow motion, a couple of seconds later.</div>
       <div class="saving" id="saving" style="display:none">Saving swing…</div>
       <div class="meter" id="meter" style="display:none">
@@ -138,14 +173,29 @@ body.tv .chip .val { font-size: 30px; }
       </div>
     </div>
     <div class="chips" id="chips"></div>
+    <div class="analysis" id="analysis" style="display:none">
+      <div class="tempo" id="tempo"></div>
+      <div class="keys" id="keys"></div>
+    </div>
     <div class="controls" id="controls">
       <button class="btn" onclick="step(-1)" title="Back one frame (←)">◀︎ 1</button>
       <button class="btn" id="play-btn" onclick="togglePlay()" title="Play or pause (space)">❚❚</button>
       <button class="btn" onclick="step(1)" title="Forward one frame (→)">1 ▶︎</button>
       <button class="btn" onclick="toImpact()" title="Go to impact (I)">Impact</button>
-      <div class="scrub"><input type="range" id="scrub" min="0" max="1000" value="0"><div class="impact" id="impact-mark"></div></div>
+      <div class="scrub" id="scrub-box"><canvas id="curve"></canvas><input type="range" id="scrub" min="0" max="1000" value="0"></div>
       <span class="frame" id="frame">–</span>
       <div class="speeds" id="speeds"></div>
+    </div>
+    <div class="controls tools" id="tools">
+      <button class="btn" data-tool="line" onclick="pickTool('line')" title="Drag a line: a swing plane, the shaft, the spine. Shows its angle.">╱ Line</button>
+      <button class="btn" data-tool="circle" onclick="pickTool('circle')" title="Drag from the centre: around the head, to watch it move">◯ Circle</button>
+      <button class="btn" data-tool="angle" onclick="pickTool('angle')" title="Drag one arm from the corner, then tap the end of the other">∠ Angle</button>
+      <button class="btn" onclick="undoShape()" title="Take the last drawing away">↶ Undo</button>
+      <button class="btn" onclick="clearShapes()">Clear</button>
+      <span class="hint" id="tool-hint"></span>
+      <span class="spacer"></span>
+      <button class="btn" id="cmp-btn" onclick="toggleCompare()" title="Two swings side by side, in step at impact">Compare</button>
+      <button class="btn" id="ref-btn" onclick="toggleReference()" title="The swing others are compared with">☆ Reference</button>
     </div>
   </section>
 
@@ -167,6 +217,8 @@ const $ = id => document.getElementById(id);
 const video = $('video');
 let SC = `${location.protocol}//${location.hostname}:7487`;
 let speed = 0.25, clips = [], current = null, version = -1, latestSeen = null, live = false, status = null;
+let compare = false, other = null, tool = null, draft = null, shapes = [];
+const POSITIONS = [['address', 'Address', 'A'], ['top', 'Top', 'T'], ['impact', 'Impact', 'I'], ['finish', 'Finish', 'F']];
 
 const ready = fetch('/config', { cache: 'no-store' }).then(r => r.json()).then(cfg => {
   if (cfg.ports?.swingcam) SC = `${location.protocol}//${location.hostname}:${cfg.ports.swingcam}`;
@@ -194,6 +246,7 @@ function chips(c) {
   add('Carry', s.carry_yd != null ? Math.round(s.carry_yd) : null, 'yd');
   add('Club speed', s.club_speed_mph != null ? Math.round(s.club_speed_mph) : null, 'mph');
   add('Club path', s.club_path_deg != null ? (s.club_path_deg > 0 ? '+' : '') + s.club_path_deg.toFixed(1) : null, '°');
+  if (TV && c?.analysis?.tempo) add('Tempo', c.analysis.tempo.ratio, ': 1');
   $('chips').innerHTML = out.join('');
 }
 const esc = t => String(t).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
@@ -205,15 +258,18 @@ function renderList() {
   el.innerHTML = clips.map(c => {
     const s = c.shot || {};
     const sub = [when(c), s.carry_yd != null ? `${Math.round(s.carry_yd)} yd carry` : null,
+                 c.analysis?.tempo ? `tempo ${c.analysis.tempo.ratio} : 1` : null,
                  c.status === 'encoding' ? 'saving…' : c.status === 'failed' ? 'not saved' : null].filter(Boolean).join(' · ');
     return `<div class="item${current?.id === c.id ? ' sel' : ''}" onclick="pick('${c.id}')">
       <img loading="lazy" src="${SC}/clips/${c.id}/poster.jpg" onerror="this.style.visibility='hidden'" alt="">
-      <div><div class="t">${esc(title(c))}</div><div class="s">${esc(sub)}</div></div></div>`;
+      <div><div class="t">${esc(title(c))}${c.reference ? '<span class="badge ref">★ Reference</span>' : ''}${compare && other?.id === c.id ? '<span class="badge cmp">Comparing</span>' : ''}</div><div class="s">${esc(sub)}</div></div></div>`;
   }).join('');
 }
 function pick(id) {
   const c = clips.find(x => x.id === id);
   if (!c) return;
+  // comparing: a tap on another swing puts it beside this one
+  if (compare && current && id !== current.id) { setOther(c); return; }
   // picking an older swing stops the page jumping to each new one; picking the newest starts it again
   $('follow').checked = clips[0]?.id === id;
   if (live) toggleLive();
@@ -230,7 +286,12 @@ function load(c) {
   chips(c);
   $('saving').style.display = c.status === 'encoding' ? '' : 'none';
   renderList();
+  renderAnalysis();
+  if (!same) { draft = null; shapes = (c.drawings || []).map(x => ({ ...x })); renderShapes(); }
+  $('ref-btn').textContent = c.reference ? '★ Reference' : '☆ Reference';
+  $('ref-btn').classList.toggle('on', !!c.reference);
   if (same) return;
+  drawCurve();
   if (c.status !== 'ready') {
     video.removeAttribute('src'); video.load();
     video.poster = c.status === 'encoding' ? `${SC}/clips/${c.id}/poster.jpg` : '';
@@ -239,9 +300,7 @@ function load(c) {
   }
   video.poster = `${SC}/clips/${c.id}/poster.jpg`;
   video.src = `${SC}/clips/${c.id}/clip.mp4`;
-  const mark = $('impact-mark');
-  mark.style.left = c.duration ? `${100 * c.impact_offset / c.duration}%` : '-10px';
-  video.onloadedmetadata = () => { setSpeed(speed); video.play().catch(() => {}); };
+  video.onloadedmetadata = () => { setSpeed(speed); placeDrawing(); video.play().catch(() => {}); };
 }
 function setSpeed(v) {
   speed = v;
@@ -273,8 +332,11 @@ function paintTime() {
       : `${rel > 0 ? '+' : '−'}${Math.abs(rel).toFixed(3)} s · frame ${frame + 1}`;
   }
   $('play-btn').textContent = video.paused ? '▶︎' : '❚❚';
+  const pos = current?.analysis?.positions;
+  if (pos) document.querySelectorAll('.key').forEach(k =>
+    k.classList.toggle('on', video.paused && Math.abs(t - pos[k.dataset.k]) < 1.5 / fps()));
 }
-(function tick() { paintTime(); requestAnimationFrame(tick); })();
+(function tick() { paintTime(); syncOther(); requestAnimationFrame(tick); })();
 $('scrub').addEventListener('input', e => {
   video.pause();
   if (video.duration) video.currentTime = video.duration * e.target.value / 1000;
@@ -288,6 +350,213 @@ document.addEventListener('keydown', e => {
 });
 
 function showLatest() { if (clips[0]) load(clips[0]); }
+
+// ── swing analysis: tempo, the key positions, the motion under the scrub bar ──
+const fmtRel = (off, c) => { const r = off - c.impact_offset; return Math.abs(r) < 0.004 ? 'impact' : `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(2)} s`; };
+function tempoHtml(c, label) {
+  const t = c?.analysis?.tempo;
+  if (!t) return `<div class="lab">${label}</div><div class="big">–</div><div class="sub">Not measured for this swing (no movement recorded around it).</div>`;
+  const total = t.backswing_s + t.downswing_s;
+  return `<div class="lab">${label}</div><div class="big">${t.ratio} : 1<small>backswing to downswing</small></div>
+    <div class="split"><div class="b" style="width:${100 * t.backswing_s / total}%"></div><div class="d" style="flex:1"></div></div>
+    <div class="sub">Backswing ${t.backswing_s.toFixed(2)} s · Downswing ${t.downswing_s.toFixed(2)} s · tour players are near 3 : 1</div>`;
+}
+function renderAnalysis() {
+  const c = current, a = c?.analysis;
+  $('analysis').style.display = c ? '' : 'none';
+  if (!c) return;
+  let html = tempoHtml(c, compare && other ? 'Tempo · this swing' : 'Tempo');
+  const ot = compare && other?.analysis?.tempo;
+  if (ot) html += `<div class="vs">${esc(title(other))}: ${ot.ratio} : 1 (${ot.backswing_s.toFixed(2)} s / ${ot.downswing_s.toFixed(2)} s)</div>`;
+  $('tempo').innerHTML = html;
+  const pos = a?.positions || {};
+  $('keys').innerHTML = c.status !== 'ready' ? '' : POSITIONS.filter(([k]) => pos[k] != null).map(([k, name]) =>
+    `<div class="key" data-k="${k}" onclick="seekTo(${pos[k]})">
+       <img src="${SC}/clips/${c.id}/key-${k}.jpg" alt="" onerror="this.style.visibility='hidden'">
+       <div class="n">${name}</div><div class="t">${fmtRel(pos[k], c)}</div></div>`).join('');
+}
+function seekTo(off) {
+  if (!current) return;
+  video.pause();
+  video.currentTime = off + 0.5 / fps();
+}
+function drawCurve() {
+  const cv = $('curve'), box = $('scrub-box'), c = current, a = c?.analysis;
+  box.querySelectorAll('.mark').forEach(m => m.remove());
+  const w = cv.width = box.clientWidth * devicePixelRatio, h = cv.height = box.clientHeight * devicePixelRatio;
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, w, h);
+  const dur = c?.duration;
+  if (!a || !dur) return;
+  const m = a.motion || [], top = Math.max(1, ...m);
+  g.beginPath();
+  m.forEach((v, i) => {
+    const x = w * (i / a.motion_hz) / dur, y = h - 4 - (h * 0.42) * Math.min(1, v / top);
+    i ? g.lineTo(x, y) : g.moveTo(x, y);
+  });
+  g.lineTo(w * ((m.length - 1) / a.motion_hz) / dur, h - 4); g.lineTo(0, h - 4); g.closePath();
+  g.fillStyle = 'rgba(245,201,92,0.22)'; g.fill();
+  for (const [k, name, letter] of POSITIONS) {
+    const off = a.positions?.[k];
+    if (off == null) continue;
+    const el = document.createElement('div');
+    el.className = 'mark' + (k === 'impact' ? ' impact' : '');
+    el.style.left = `${100 * off / dur}%`;
+    el.textContent = letter; el.title = name;
+    box.appendChild(el);
+  }
+}
+addEventListener('resize', () => { drawCurve(); placeDrawing(); });
+
+// ── compare: another swing beside this one, in step at impact ──
+const videoB = $('video-b');
+function toggleCompare() {
+  compare = !compare;
+  $('cmp-btn').classList.toggle('on', compare);
+  $('pane-b').style.display = compare ? '' : 'none';
+  if (compare) {
+    const ref = clips.find(c => c.reference && c.id !== current?.id && c.status === 'ready');
+    if (ref) setOther(ref);
+    else { other = null; $('tag-b').innerHTML = 'Pick a swing from the list<small>or set one as your reference</small>'; toast('Tap a swing in the list to put it beside this one.'); }
+  } else { other = null; videoB.pause(); videoB.removeAttribute('src'); videoB.load(); }
+  renderList(); renderAnalysis(); setTimeout(placeDrawing, 50);
+}
+function setOther(c) {
+  if (c.status !== 'ready') return toast('That swing is still saving.');
+  other = c;
+  videoB.src = `${SC}/clips/${c.id}/clip.mp4`;
+  videoB.poster = `${SC}/clips/${c.id}/poster.jpg`;
+  videoB.onloadedmetadata = () => { videoB.defaultPlaybackRate = videoB.playbackRate = speed; };
+  $('tag-b').innerHTML = esc(title(c)) + `<small>${esc(when(c))}${c.reference ? ' · reference' : ''}</small>`;
+  renderList(); renderAnalysis();
+}
+function syncOther() {
+  if (!compare || !other || !current || videoB.readyState < 1) return;
+  const want = Math.max(0, Math.min(videoB.duration || 0, other.impact_offset + (video.currentTime - current.impact_offset)));
+  if (video.paused) {
+    if (!videoB.paused) videoB.pause();
+    if (Math.abs(videoB.currentTime - want) > 0.004) videoB.currentTime = want;
+  } else {
+    if (videoB.playbackRate !== video.playbackRate) videoB.playbackRate = video.playbackRate;
+    if (Math.abs(videoB.currentTime - want) > 0.08) videoB.currentTime = want;
+    if (videoB.paused) videoB.play().catch(() => {});
+  }
+}
+async function toggleReference() {
+  if (!current) return;
+  const id = current.reference ? null : current.id;
+  try {
+    const r = await fetch(`${SC}/api/reference`, { method: 'POST', body: JSON.stringify({ id }) });
+    if (!r.ok) throw new Error();
+    toast(id ? 'This is now your reference swing. Compare puts it beside any other.' : 'Reference cleared.');
+    version = -1;      // re-read the list
+  } catch { toast('Could not save that.'); }
+}
+
+// ── drawing: lines (with their angle), circles and angles over the picture ──
+const svg = $('draw');
+const HINTS = { line: 'Drag along the shaft or the plane.', circle: 'Drag from the middle of the head outwards.',
+                angle: 'Drag one arm from the corner, then tap the end of the other.' };
+function pickTool(t) {
+  tool = tool === t ? null : t;
+  draft = null;
+  document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
+  svg.classList.toggle('tool', !!tool);
+  $('tool-hint').textContent = tool ? HINTS[tool] : '';
+  if (tool) video.pause();
+  renderShapes();
+}
+// The picture's own box inside the video element (object-fit: contain leaves bars).
+function pictureBox() {
+  const vw = video.videoWidth || current?.width || 4, vh = video.videoHeight || current?.height || 3;
+  const ew = video.clientWidth, eh = video.clientHeight, k = Math.min(ew / vw, eh / vh);
+  return { x: video.offsetLeft + (ew - vw * k) / 2, y: video.offsetTop + (eh - vh * k) / 2, w: vw * k, h: vh * k };
+}
+function placeDrawing() {
+  const b = pictureBox();
+  Object.assign(svg.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
+  svg.setAttribute('viewBox', `0 0 ${b.w} ${b.h}`);
+  renderShapes();
+}
+function toNorm(e) {
+  const r = svg.getBoundingClientRect();
+  return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+}
+const COLORS = { line: '#f5c95c', circle: '#ff8a7d', angle: '#7fe0ff' };
+svg.addEventListener('pointerdown', e => {
+  if (!tool) return;
+  e.preventDefault();
+  const p = toNorm(e);
+  if (tool === 'angle' && draft?.stage === 2) {           // the second arm's end: done
+    draft.points[2] = p; commit(draft); return;
+  }
+  draft = { type: tool, points: tool === 'angle' ? [p, p, p] : [p, p], color: COLORS[tool], stage: 1 };
+  svg.setPointerCapture(e.pointerId);
+  renderShapes();
+});
+svg.addEventListener('pointermove', e => {
+  if (!draft) return;
+  const p = toNorm(e);
+  if (draft.stage === 1) draft.points[1] = p;
+  else if (draft.stage === 2) draft.points[2] = p;
+  if (draft.stage === 1 && draft.type === 'angle') draft.points[2] = p;
+  renderShapes();
+});
+svg.addEventListener('pointerup', e => {
+  if (!draft || draft.stage !== 1) return;
+  const [a, b] = draft.points, b0 = pictureBox();
+  if (Math.hypot((b[0] - a[0]) * b0.w, (b[1] - a[1]) * b0.h) < 8) { draft = null; renderShapes(); return; }   // a tap
+  if (draft.type === 'angle') { draft.stage = 2; renderShapes(); return; }
+  commit(draft);
+});
+function commit(d) {
+  shapes.push({ type: d.type, points: d.points, color: d.color });
+  draft = null;
+  renderShapes(); saveShapes();
+}
+function undoShape() { if (shapes.length) { shapes.pop(); renderShapes(); saveShapes(); } }
+function clearShapes() { if (shapes.length) { shapes = []; renderShapes(); saveShapes(); } }
+let saveTimer = null;
+function saveShapes() {
+  if (!current) return;
+  const id = current.id, body = JSON.stringify({ shapes });
+  current.drawings = shapes.map(x => ({ ...x }));
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => fetch(`${SC}/api/clips/${id}/drawings`, { method: 'POST', body })
+    .then(r => { if (!r.ok) throw new Error(); }).catch(() => toast('Could not save the drawing.')), 300);
+}
+function renderShapes() {
+  const b = pictureBox(), W = b.w, H = b.h;
+  const P = p => [p[0] * W, p[1] * H];
+  const out = [];
+  const list = draft ? [...shapes, draft] : shapes;
+  for (const sh of list) {
+    const c = sh.color || '#f5c95c', pts = sh.points.map(P);
+    if (sh.type === 'line') {
+      const [[x1, y1], [x2, y2]] = pts;
+      let deg = Math.abs(Math.atan2(y1 - y2, x2 - x1) * 180 / Math.PI);
+      if (deg > 90) deg = 180 - deg;
+      out.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`);
+      out.push(`<text x="${x2 + 8}" y="${y2 - 8}">${deg.toFixed(0)}°</text>`);
+    } else if (sh.type === 'circle') {
+      const [[cx, cy], [ex, ey]] = pts, r = Math.hypot(ex - cx, ey - cy);
+      out.push(`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${c}" stroke-width="3"/>`);
+      out.push(`<circle cx="${cx}" cy="${cy}" r="2.5" fill="${c}"/>`);
+    } else if (sh.type === 'angle') {
+      const [[vx, vy], [ax, ay], [bx, by]] = pts;
+      out.push(`<polyline points="${ax},${ay} ${vx},${vy} ${bx},${by}" fill="none" stroke="${c}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`);
+      const a1 = Math.atan2(ay - vy, ax - vx), a2 = Math.atan2(by - vy, bx - vx);
+      let d = Math.abs(a2 - a1); if (d > Math.PI) d = 2 * Math.PI - d;
+      if (Math.hypot(bx - vx, by - vy) > 4) {
+        const r = 26, sweep = ((a2 - a1 + 2 * Math.PI) % (2 * Math.PI)) < Math.PI ? 1 : 0;
+        out.push(`<path d="M ${vx + r * Math.cos(a1)} ${vy + r * Math.sin(a1)} A ${r} ${r} 0 0 ${sweep} ${vx + r * Math.cos(a2)} ${vy + r * Math.sin(a2)}" fill="none" stroke="${c}" stroke-width="2"/>`);
+        out.push(`<text x="${vx + 32}" y="${vy - 10}">${(d * 180 / Math.PI).toFixed(0)}°</text>`);
+      }
+    }
+  }
+  svg.innerHTML = out.join('');
+}
+
 
 // ── the camera ──
 function paintStatus(s) {
@@ -319,6 +588,7 @@ async function poll() {
       if (newest && (TV || $('follow').checked) && !live && newest.id !== latestSeen) showLatest();
       else if (current && !live) { const c = clips.find(x => x.id === current.id); if (c) load(c); }
       if (newest) latestSeen = newest.id;
+      if (other) other = clips.find(x => x.id === other.id) || other;
       renderList();
     }
     if (!clips.length && !live) {
@@ -343,6 +613,11 @@ function toggleLive() {
   $('live-btn').classList.toggle('on', live);
   const img = $('live');
   $('controls').style.display = live ? 'none' : '';
+  $('tools').style.display = live ? 'none' : '';
+  $('analysis').style.visibility = live ? 'hidden' : '';
+  svg.style.display = live ? 'none' : '';
+  if (live && compare) toggleCompare();
+  if (live && tool) pickTool(tool);
   $('speed-badge').style.visibility = live ? 'hidden' : '';
   if (live) {
     video.pause();

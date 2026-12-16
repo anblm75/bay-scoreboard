@@ -246,8 +246,9 @@ function showClip(c) {
   const s = shots.slice().reverse().find(x => x.seen_at && Math.abs(x.seen_at - c.impact_at) < 25);
   const when = new Date(c.impact_at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   $('tag').style.display = '';
-  $('tag').innerHTML = s ? `${esc(s.club || 'Swing')}<small>${F.yd(s.carry_yd)} yd carry · ${F.mph(s.ball_mph)} mph · ${when}</small>`
-                         : `${esc(c.shot?.club || 'Swing')}<small>${when}</small>`;
+  const tempo = c.analysis?.tempo ? ` · tempo ${c.analysis.tempo.ratio} : 1` : '';
+  $('tag').innerHTML = s ? `${esc(s.club || 'Swing')}<small>${F.yd(s.carry_yd)} yd carry · ${F.mph(s.ball_mph)} mph${tempo} · ${when}</small>`
+                         : `${esc(c.shot?.club || 'Swing')}<small>${when}${tempo}</small>`;
   $('speed').style.display = ''; $('speed').textContent = speed === 1 ? 'Real speed' : `${Math.round(1 / speed)}× slow motion`;
 }
 

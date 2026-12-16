@@ -245,7 +245,7 @@ function renderShots(shots, clubs, s) {
       <td class="l">${n}</td><td class="l">${esc(x.club || '')}</td><td>${F.yd(x.carry_yd)}</td><td>${F.yd(x.total_yd)}</td>
       <td>${F.side(x.offline_yd)}</td><td>${F.mph(x.ball_mph)}</td><td>${F.deg(x.launch_deg)}</td><td>${F.dir(x.dir_deg)}</td>
       <td>${F.rpm(x.spin_rpm)}</td><td>${F.dir(x.axis_deg)}</td><td>${F.yd(x.apex_ft)}</td>
-      <td class="cam">${clipOf(x) ? '▶ swing' : ''}</td></tr>`).join('')}</tbody>`;
+      <td class="cam">${clipOf(x) ? '▶ ' + (clipOf(x).analysis?.tempo ? clipOf(x).analysis.tempo.ratio + ' : 1' : 'swing') : ''}</td></tr>`).join('')}</tbody>`;
 }
 
 function pickShot(id) { selected = id; $('follow').checked = selected === lastNewest; render(); }
@@ -298,8 +298,9 @@ function showCamera(s) {
     $('note').style.display = 'none'; $('speedbar').style.display = '';
     const mine = clipOf(s) === c;
     $('tag').style.display = '';
-    $('tag').innerHTML = mine ? `${esc(s.club || 'Swing')}<small>${F.yd(s.carry_yd)} yd carry · ${F.mph(s.ball_mph)} mph · ${when(c.impact_at)}</small>`
-                              : `Newest swing<small>${when(c.impact_at)}</small>`;
+    const tempo = c.analysis?.tempo ? ` · tempo ${c.analysis.tempo.ratio} : 1` : '';
+    $('tag').innerHTML = mine ? `${esc(s.club || 'Swing')}<small>${F.yd(s.carry_yd)} yd carry · ${F.mph(s.ball_mph)} mph${tempo} · ${when(c.impact_at)}</small>`
+                              : `Newest swing<small>${when(c.impact_at)}${tempo}</small>`;
   } else if (camOn) {
     if (shownSrc !== 'live') {
       shownSrc = 'live';
