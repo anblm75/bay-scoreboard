@@ -27,6 +27,8 @@ import urllib.request
 import zlib
 from pathlib import Path
 
+import swing_lines
+
 M_TO_YD = 1.0936133
 M_TO_FT = 3.2808399
 MODES = ("play", "range")
@@ -111,7 +113,8 @@ class State:
     def __init__(self, path):
         self.path = Path(path)
         self.lock = threading.Lock()
-        self.data = {"mode": "play", "mode_at": None, "hidden": [], "session_at": None, "clubs": {}}
+        self.data = {"mode": "play", "mode_at": None, "hidden": [], "session_at": None, "clubs": {},
+                     "swing_lines": True}
         try:
             saved = json.loads(self.path.read_text(encoding="utf-8"))
             if saved.get("mode") in MODES:
@@ -137,7 +140,8 @@ class State:
 class Range:
     """GSPro's range shots, from bay-capture's database (or made up, for the demo)."""
 
-    def __init__(self, db_path, state_path, clubs=None, api_port=None, api_token="", demo=False):
+    def __init__(self, db_path, state_path, clubs=None, api_port=None, api_token="", demo=False,
+                 pcap_path=None, clear_after=20):
         self.db_path = Path(db_path) if db_path else None
         self.state = State(state_path)
         self.clubs = {int(k): v for k, v in (clubs or {}).items() if str(k).lstrip("-").isdigit()}
@@ -147,8 +151,20 @@ class Range:
         self.records, self.snapshot_at = [], None
         self.seen = {}                  # ShotID -> when this process first saw it
         self.message = None
+        self.clear_after = clear_after
+        self.swings = {}                # ShotID -> swing lines found with club data (kept)
         if demo:
             self._demo = _Demo()
+            self.readings, self.ball = swing_lines.DemoReadings(), swing_lines.DemoBall()
+        else:
+            self.readings = swing_lines.ClubReadings(self.db_path)
+            self.ball = swing_lines.BallWatch(pcap_path)
+
+    def start(self):
+        """Start watching for the next ball (bay-capture's packet archive)."""
+        if isinstance(self.ball, swing_lines.BallWatch):
+            self.ball.start()
+        return self
 
     # ── club names ──
     def club_name(self, idx):
@@ -247,9 +263,41 @@ class Range:
                     s["seen_at"] = self.seen.get(s["id"])
                     out.append(s)
             out.sort(key=lambda s: (s["n"] is None, s["n"] or 0))
-            return {"mode": self.state.get("mode"), "shots": out, "message": self.message,
+            swing = self._swing(out, now)
+            return {"mode": self.state.get("mode"), "shots": out, "message": self.message, "swing": swing,
+                    "swing_lines": self.state.get("swing_lines"),
                     "session_at": self.state.get("session_at"), "hidden": len(hidden),
                     "snapshot_at": self.snapshot_at, "demo": self.demo}
+
+    def _swing(self, shots, now):
+        """The swing lines for the newest struck shot, and whether they are still on the floor."""
+        last = next((s for s in reversed(shots) if not s["mouse"]), None)
+        if not last:
+            return None
+        swing = self.swings.get(last["id"])
+        if swing is None:
+            swing = swing_lines.swing_for(last, self.readings, self.readings.handed())
+            if swing["club_data"]:
+                self.swings = {last["id"]: swing}
+        if isinstance(self.ball, swing_lines.DemoBall) and last["seen_at"]:
+            self.ball.shot_at = last["seen_at"]
+        ball = self.ball.state(now)
+        # when the ball was struck: the launch monitor's own message, else the shot GSPro sent on
+        # just before this one turned up, else when it turned up (None: from before a restart)
+        shot_at = swing["strike_at"]
+        seen = last["seen_at"]
+        if not shot_at and seen:
+            wire = ball.get("shot_at")
+            shot_at = wire if wire and seen - 30 <= wire <= seen + 1 else seen
+        on = bool(self.state.get("swing_lines"))
+        shown, why = swing_lines.showing(swing, shot_at, ball, self.clear_after, now)
+        return dict(swing, shot_at=shot_at, show=on and shown, why=why if on else "off",
+                    ball_signal=ball["signal"], ball_detected=ball["detected"])
+
+    def set_swing_lines(self, on):
+        if not isinstance(on, bool):
+            raise ValueError("swing_lines is true or false")
+        return {"swing_lines": self.state.update(swing_lines=on)["swing_lines"]}
 
     def new_session(self):
         """Start the stats again: the shots there are now are left out from here on."""
@@ -264,13 +312,14 @@ class Range:
             return self.state.update(hidden=[], session_at=None)
 
     def mode(self):
-        return {"mode": self.state.get("mode"), "mode_at": self.state.get("mode_at")}
+        return {"mode": self.state.get("mode"), "mode_at": self.state.get("mode_at"),
+                "swing_lines": self.state.get("swing_lines")}
 
     def set_mode(self, mode):
         if mode not in MODES:
             raise ValueError("mode is play or range")
         d = self.state.update(mode=mode, mode_at=time.time())
-        return {"mode": d["mode"], "mode_at": d["mode_at"]}
+        return {"mode": d["mode"], "mode_at": d["mode_at"], "swing_lines": d["swing_lines"]}
 
 
 class _Demo:

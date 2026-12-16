@@ -10,6 +10,8 @@
               alignment line, the last shot and the club's averages
      Like bay-floor's page, the 1920x1080 canvas is fed to a <video>: cast this tab, then Go
      fullscreen. Switching modes changes the picture only, so the cast and full screen stay.
+     In Range, the last swing's club path and face are drawn through the ball until the next ball is
+     set down (switched on the iPad's FLOOR tab; [range.swing] in config.toml).
      /floor?range or ?play holds one mode (for checking); ?debug outlines the tiles. -->
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -74,6 +76,7 @@ const HIT_AREA = { x: 525, y: 821, w: 721, h: 187 };
 const HIT_BARS = [{ x: 745, w: 12 }, { x: 949, w: 12 }];
 const AIDS = { ball: [1155, 542], ring: 34, foot_offset: 360 };
 let OPTS = { foot_line: true, foot_offset: 0, foot_color: '#facc15', target_line: true };
+let SWING = { angle_scale: 3, length: 300, path_color: '#38bdf8', face_color: '#f472b6' };
 let floorOk = false;
 
 const FONT = 'Bahnschrift, "Arial Narrow", Arial, sans-serif';
@@ -164,6 +167,7 @@ function drawRange() {
   });
 
   drawMat();
+  if (range?.swing?.show && (!last || range.swing.shot_id === last.id)) drawSwing(range.swing);
 
   // Status dot, top right: green with shots to show, amber without, grey with no server.
   ctx.beginPath(); ctx.arc(W - 14, 14, 7, 0, Math.PI * 2);
@@ -193,17 +197,23 @@ function union(names) {
   return { pos: [x0, y0], size: [x1 - x0, y1 - y0], rot: 0 };
 }
 
+// Between the side strips (canvas x), so lines never run over the writing; `over` px past the
+// hitting area's ends at most.
+function lane(over) {
+  const strips = Object.values(TILES).filter(t => t.rot === 270);
+  const mid = HIT_AREA.x + HIT_AREA.w / 2;
+  return [Math.max(HIT_AREA.x - over, ...strips.filter(t => t.pos[0] < mid).map(t => t.pos[0] + t.size[1] + 8)),
+          Math.min(HIT_AREA.x + HIT_AREA.w + over, ...strips.filter(t => t.pos[0] > mid).map(t => t.pos[0] - 8))];
+}
+
 // The hitting area exactly as bay-floor draws it, the ball ring and target line, and the foot line.
 function drawMat() {
   ctx.fillStyle = '#fff'; ctx.fillRect(HIT_AREA.x, HIT_AREA.y, HIT_AREA.w, HIT_AREA.h);
   ctx.fillStyle = '#000';
   for (const b of HIT_BARS) ctx.fillRect(b.x, HIT_AREA.y, b.w, HIT_AREA.h);
 
-  // Between the side strips, so the line never runs over the writing.
-  const strips = Object.values(TILES).filter(t => t.rot === 270);
+  const [x0, x1] = lane(60);
   const mid = HIT_AREA.x + HIT_AREA.w / 2;
-  const x0 = Math.max(HIT_AREA.x - 60, ...strips.filter(t => t.pos[0] < mid).map(t => t.pos[0] + t.size[1] + 8));
-  const x1 = Math.min(HIT_AREA.x + HIT_AREA.w + 60, ...strips.filter(t => t.pos[0] > mid).map(t => t.pos[0] - 8));
   const onHit = y => y >= HIT_AREA.y && y <= HIT_AREA.y + HIT_AREA.h;
   const [bx, by] = AIDS.ball;
   const hasBall = floorOk ? (bx || by) : false;
@@ -237,6 +247,77 @@ function drawMat() {
   ctx.restore();
 }
 
+// Swing lines (iPad FLOOR tab, Range only): the last swing's club path and club face through the
+// ball, until the next ball is set down. The target is canvas-left and the golfer canvas-below
+// (as bay-floor draws its path lines), so "right of target" points up the canvas. The angles are
+// drawn [range.swing] angle_scale times steeper than they are, to be seen; the words are exact.
+function drawSwing(sw) {
+  const [bx, by] = AIDS.ball;
+  const k = (SWING.angle_scale || 1) * Math.PI / 180, L = SWING.length || 300, gap = AIDS.ring + 8;
+  const dir = deg => [-Math.cos(deg * k), -Math.sin(deg * k)];
+  const lit = by >= HIT_AREA.y && by <= HIT_AREA.y + HIT_AREA.h;     // dark lines on the lit strip
+  const pathC = lit ? '#075985' : SWING.path_color, faceC = lit ? '#9d174d' : SWING.face_color;
+  const hasPath = sw.path_deg != null, hasFace = sw.face_deg != null;
+  const [x0, x1] = lane(400);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x0, 0, x1 - x0, H); ctx.clip();
+  ctx.lineCap = 'round';
+
+  if (hasPath) {
+    // the club's travel: in from behind the ball, out past it, arrow head ahead
+    const [dx, dy] = dir(sw.path_deg);
+    ctx.strokeStyle = ctx.fillStyle = pathC; ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(bx - dx * L, by - dy * L); ctx.lineTo(bx - dx * gap, by - dy * gap);
+    ctx.moveTo(bx + dx * gap, by + dy * gap); ctx.lineTo(bx + dx * L, by + dy * L);
+    ctx.stroke();
+    const tx = bx + dx * (L + 30), ty = by + dy * (L + 30), nx = -dy, ny = dx;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(tx - dx * 40 + nx * 20, ty - dy * 40 + ny * 20);
+    ctx.lineTo(tx - dx * 40 - nx * 20, ty - dy * 40 - ny * 20);
+    ctx.closePath(); ctx.fill();
+  }
+
+  const faceDeg = hasFace ? sw.face_deg : sw.start_deg;
+  if (faceDeg != null) {
+    const [fx, fy] = dir(faceDeg);
+    ctx.strokeStyle = faceC;
+    // where the face points: dashed, ahead of the ball
+    ctx.lineWidth = 5; ctx.setLineDash([18, 12]);
+    ctx.beginPath(); ctx.moveTo(bx + fx * gap, by + fy * gap); ctx.lineTo(bx + fx * L * 1.15, by + fy * L * 1.15);
+    ctx.stroke(); ctx.setLineDash([]);
+    if (hasFace) {
+      // the face itself: a bar square to where it points, just behind the ball
+      const cx = bx - fx * (gap + 10), cy = by - fy * (gap + 10), half = 70;
+      ctx.lineWidth = 14;
+      ctx.beginPath(); ctx.moveTo(cx - fy * half, cy + fx * half); ctx.lineTo(cx + fy * half, cy - fx * half);
+      ctx.stroke();
+    }
+  }
+
+  // The words, beyond the ball (clear of the lines and of the launch numbers), upright for the
+  // golfer: turned round for a left-hander, who stands on the other side.
+  const lines = [];
+  if (hasPath) {
+    lines.push([`Path ${sw.path_text}`, 46, pathC, 700]);
+    lines.push([`Face ${sw.face_text}${sw.face_measured ? '' : ' (est.)'}`, 46, faceC, 700]);
+    if (sw.shape) lines.push([`Face to path ${sw.face_to_path > 0 ? '+' : ''}${sw.face_to_path.toFixed(1)}° · ${sw.shape}`, 32, LABEL, 600]);
+  } else if (faceDeg != null) {
+    lines.push([`Start line ${RangeData.f.dir(faceDeg)}`, 42, faceC, 700]);
+    lines.push(['No club data on this shot: no path or face', 30, LABEL, 600]);
+  }
+  ctx.font = `700 46px ${FONT}`;
+  const half = Math.max(...lines.map(([t, sz]) => { ctx.font = `700 ${sz}px ${FONT}`; return ctx.measureText(t).width; }), 0) / 2;
+  const cx = Math.max(x0 + half, Math.min(x1 - half, bx));
+  const LH = sw.handed === 'LH';
+  ctx.translate(cx, by);
+  if (LH) ctx.rotate(Math.PI);
+  let y = -(gap + 130) - (lines.length - 1) * 52;
+  for (const [t, sz, c, wt] of lines) { text(t, 0, y, sz, { color: c, weight: wt, align: 'center' }); y += 52; }
+  ctx.restore();
+}
+
 // ── Modes ────────────────────────────────────────────────────────────────────
 let mode = HOLD || 'play';
 const play = document.getElementById('play');
@@ -266,6 +347,7 @@ async function loadFloor() {
   try {
     const cfg = await fetch('/config', { cache: 'no-store' }).then(r => r.json());
     OPTS = { ...OPTS, ...(cfg.range?.floor || {}) };
+    SWING = { ...SWING, ...(cfg.range?.swing || {}) };
   } catch { /* defaults */ }
   try {
     const fc = await fetch('/floor/config', { cache: 'no-store' }).then(r => r.json());
@@ -290,7 +372,7 @@ loadFloor();
 RangeData.watchMode(applyMode);
 applyMode(mode);
 refreshRange();
-setInterval(refreshRange, 1500);
+setInterval(refreshRange, 750);      // quick enough to clear the swing lines as the ball goes down
 requestAnimationFrame(frame);
 </script>
 </body>
