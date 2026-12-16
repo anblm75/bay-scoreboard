@@ -67,6 +67,20 @@ Where the clips show:
     others are compared with (it is never deleted).
 - **Live view** on `/replay` shows the camera live, to aim it, with a movement meter for setting
   `motion_threshold`.
+- **Skeleton** traces the spine, shoulders, arms, hips and legs on the swing, with the spine's
+  tilt and the knee and elbow angles. It runs in the browser (MediaPipe pose, Apache 2.0); the
+  model and its code, about 25 MB, are fetched once into `local/pose/` when the server starts, or by hand with
+  `python swingcam_server.py --get-pose`. Without it the button says so and nothing else changes.
+- **Delay** shows the camera a few seconds behind (2, 3, 5 or 8 s): swing, then turn to the
+  screen and watch yourself, no buttons.
+- **Overlay**: while comparing, lay the reference swing over this one, see-through, in step at
+  impact. **Swing arc** makes one picture of the whole swing, strobe style.
+- **Zoom** (pinch, wheel or + / −, drag to move) and a **grid** of guide lines.
+- **Favorites and notes**: ☆ a swing to keep it (favorites are never deleted), write a note,
+  show only favorites, download the clip or share it from the iPad.
+- **What the TV shows** is held by the swing camera (`/api/view`) and set from the iPad remote's
+  CAMERA tab: newest swing, delayed or live; the delay; the speed; and skeleton, grid, drawings,
+  tempo and the reference's ghost. `/replay?tv` follows it within a second.
 
 ```
 winget install Gyan.FFmpeg                 # ffmpeg does the camera and the encoding

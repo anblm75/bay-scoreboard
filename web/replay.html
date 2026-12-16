@@ -100,8 +100,36 @@ button { font: inherit; cursor: pointer; }
 .tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .tools .sep { width: 1px; align-self: stretch; background: rgba(255,255,255,.15); margin: 0 4px; }
 .tools .hint { font-size: 13px; color: var(--text2); }
+.screen .tag, .screen .speed { z-index: 3; }
+body.tv .chips { z-index: 3; }
+.list .head { flex-wrap: wrap; gap: 6px; } .list .head h2 { flex: 1 0 100%; }
+.zoom { position: absolute; inset: 0; transform-origin: 0 0; display: flex; align-items: center; justify-content: center; }
+.pane { overflow: hidden; touch-action: none; }
+.pane canvas.skel { position: absolute; pointer-events: none; }
+.pane .grid { position: absolute; pointer-events: none; display: none;
+  background-image: linear-gradient(rgba(255,255,255,.35) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.35) 1px, transparent 1px);
+  background-size: 12.5% 12.5%; outline: 1px solid rgba(255,255,255,.35); }
+.pane .grid.on { display: block; }
+#pane-b.overlay { position: absolute; inset: 0; z-index: 2; pointer-events: none; border: none; background: transparent; }
+#pane-b.overlay .tag { display: none; }
+.screen .arc { position: absolute; inset: 0; z-index: 5; background: #000; display: flex; align-items: center; justify-content: center; }
+.screen .arc img { max-width: 100%; max-height: 100%; }
+.screen .arc .bar2 { position: absolute; left: 14px; right: 14px; bottom: 14px; display: flex; gap: 8px; align-items: center;
+  padding: 8px 12px; border-radius: 10px; background: rgba(10,30,22,.85); }
+.screen .arc .bar2 a { color: var(--accent); font-weight: 600; text-decoration: none; }
+.delaybar { position: absolute; left: 14px; right: 14px; bottom: 14px; padding: 10px 14px; border-radius: 10px;
+  background: rgba(10,30,22,.85); font-size: 15px; color: var(--text2); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.delaybar .btn { padding: 6px 12px; }
+.skelinfo { position: absolute; right: 14px; bottom: 14px; z-index: 3; padding: 8px 12px; border-radius: 10px; background: rgba(10,30,22,.82);
+  font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; pointer-events: none; }
+.clipcard { background: var(--surface); border-radius: var(--radius); padding: 10px 12px; flex: 1 1 260px; display: flex; flex-direction: column; gap: 8px; }
+.clipcard textarea { width: 100%; min-height: 54px; resize: vertical; border-radius: 8px; border: 1px solid var(--border); background: rgba(0,0,0,.18);
+  color: var(--text); font: 14px var(--sans); padding: 6px 8px; }
+.clipcard .row { display: flex; gap: 6px; flex-wrap: wrap; }
+.clipcard .btn { padding: 7px 12px; font-size: 14px; }
+.btn.fav.on { background: #fff1c7; color: #8a6510; }
 .item .badge { font-size: 11px; font-weight: 700; border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
-.item .badge.ref { background: #fff1c7; color: #8a6510; } .item .badge.cmp { background: #dff1e7; color: var(--green); }
+.item .badge.ref { background: #e8eef9; color: #2c4a7a; } .item .badge.fav { background: #fff1c7; color: #8a6510; } .item .badge.cmp { background: #dff1e7; color: var(--green); }
 .list { background: var(--paper); color: var(--ink); border-radius: var(--radius); display: flex;
         flex-direction: column; min-height: 0; overflow: hidden; }
 .list .head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px; }
@@ -146,7 +174,8 @@ body.tv .chip .val { font-size: 30px; }
   <h1>Swing replay</h1>
   <span class="pill" id="cam-pill"><span class="dot" id="cam-dot"></span><span id="cam-text">Connecting…</span></span>
   <span class="spacer"></span>
-  <button class="btn" id="live-btn" onclick="toggleLive()" title="See the camera live, to aim it and check the swing detector">Live view</button>
+  <button class="btn" id="live-btn" onclick="toggleLive('live')" title="See the camera live, to aim it and check the swing detector">Live view</button>
+  <button class="btn" id="delay-btn" onclick="toggleLive('delay')" title="The camera a few seconds behind: swing, then look up and watch it">Delay mode</button>
   <button class="btn" id="save-btn" onclick="saveNow()" title="Save the last few seconds now">Save last swing</button>
   <button class="btn" onclick="toggleFullscreen()" title="Full screen">⛶</button>
 </div>
@@ -155,18 +184,29 @@ body.tv .chip .val { font-size: 30px; }
   <section class="stage">
     <div class="screen" id="screen">
       <div class="pane" id="pane-a">
-        <video id="video" muted playsinline loop preload="auto"></video>
-        <img id="live" class="live" alt="" style="display:none">
-        <svg class="draw" id="draw"></svg>
+        <div class="zoom" id="zoom">
+          <video id="video" muted playsinline loop preload="auto" crossorigin="anonymous"></video>
+          <img id="live" class="live" alt="" style="display:none">
+          <div class="grid" id="grid"></div>
+          <canvas class="skel" id="skel"></canvas>
+          <svg class="draw" id="draw"></svg>
+        </div>
+        <div class="skelinfo" id="skelinfo" style="display:none"></div>
         <div class="tag" id="tag" style="display:none"></div>
         <div class="speed" id="speed-badge" style="display:none"></div>
       </div>
       <div class="pane" id="pane-b" style="display:none">
-        <video id="video-b" muted playsinline preload="auto"></video>
+        <video id="video-b" muted playsinline preload="auto" crossorigin="anonymous"></video>
         <div class="tag" id="tag-b"></div>
       </div>
       <div class="note" id="note"><b>No swings yet</b>Take a swing: it shows up here, in slow motion, a couple of seconds later.</div>
       <div class="saving" id="saving" style="display:none">Saving swing…</div>
+      <div class="delaybar" id="delaybar" style="display:none">Swing, then look up: the picture runs
+        <span id="delay-btns"></span> behind.</div>
+      <div class="arc" id="arc" style="display:none"><img id="arc-img" alt="">
+        <div class="bar2"><b>Swing arc</b><span class="spacer" style="flex:1"></span>
+          <a id="arc-save" download="swing-arc.jpg" href="#">Save picture</a>
+          <button class="btn" onclick="$('arc').style.display='none'">Close</button></div></div>
       <div class="meter" id="meter" style="display:none">
         Movement. A swing should push the bar well past the yellow line; standing still should not reach it.
         <div class="bar"><div class="fill" id="meter-fill"></div><div class="line"></div></div>
@@ -176,6 +216,15 @@ body.tv .chip .val { font-size: 30px; }
     <div class="analysis" id="analysis" style="display:none">
       <div class="tempo" id="tempo"></div>
       <div class="keys" id="keys"></div>
+      <div class="clipcard" id="clipcard">
+        <div class="row">
+          <button class="btn fav" id="fav-btn" onclick="toggleFavorite()" title="Keep this swing (favorites are never deleted)">☆ Favorite</button>
+          <button class="btn" onclick="showArc()" title="The whole swing in one picture">Swing arc</button>
+          <a class="btn" id="dl-btn" href="#" title="Save the clip to this device" style="text-decoration:none">Download</a>
+          <button class="btn" id="share-btn" onclick="shareClip()" style="display:none">Share</button>
+        </div>
+        <textarea id="note-box" placeholder="A note on this swing (what you were working on, how it felt)" maxlength="500"></textarea>
+      </div>
     </div>
     <div class="controls" id="controls">
       <button class="btn" onclick="step(-1)" title="Back one frame (←)">◀︎ 1</button>
@@ -192,16 +241,25 @@ body.tv .chip .val { font-size: 30px; }
       <button class="btn" data-tool="angle" onclick="pickTool('angle')" title="Drag one arm from the corner, then tap the end of the other">∠ Angle</button>
       <button class="btn" onclick="undoShape()" title="Take the last drawing away">↶ Undo</button>
       <button class="btn" onclick="clearShapes()">Clear</button>
+      <span class="sep"></span>
+      <button class="btn" id="skel-btn" onclick="toggleSkeleton()" title="Trace the spine, arms and legs, with their angles">Skeleton</button>
+      <button class="btn" id="grid-btn" onclick="toggleGrid()" title="Lines to check the head and spine against">Grid</button>
+      <button class="btn" onclick="zoomBy(1.4)" title="Zoom in (or pinch, or the mouse wheel; drag to move)">＋</button>
+      <button class="btn" onclick="zoomBy(1 / 1.4)" title="Zoom out">－</button>
+      <button class="btn" onclick="resetZoom()" title="The whole picture">Fit</button>
       <span class="hint" id="tool-hint"></span>
       <span class="spacer"></span>
       <button class="btn" id="cmp-btn" onclick="toggleCompare()" title="Two swings side by side, in step at impact">Compare</button>
-      <button class="btn" id="ref-btn" onclick="toggleReference()" title="The swing others are compared with">☆ Reference</button>
+      <button class="btn" id="ovl-btn" onclick="toggleOverlay()" style="display:none" title="The other swing as a see-through ghost over this one">Overlay</button>
+      <input type="range" id="ovl-op" min="15" max="85" value="50" style="display:none;width:90px" oninput="$('pane-b').style.opacity = this.value / 100" title="How see-through the ghost is">
+      <button class="btn" id="ref-btn" onclick="toggleReference()" title="The swing others are compared with">◎ Reference</button>
     </div>
   </section>
 
   <aside class="list">
     <div class="head">
       <h2>Recent swings</h2>
+      <label class="follow"><input type="checkbox" id="favs-only" onchange="renderList()"> ★ only</label>
       <label class="follow"><input type="checkbox" id="follow" checked onchange="if (this.checked) showLatest()"> Show each new swing</label>
     </div>
     <div class="items" id="items"><div class="empty">None yet.</div></div>
@@ -217,7 +275,9 @@ const $ = id => document.getElementById(id);
 const video = $('video');
 let SC = `${location.protocol}//${location.hostname}:7487`;
 let speed = 0.25, clips = [], current = null, version = -1, latestSeen = null, live = false, status = null;
-let compare = false, other = null, tool = null, draft = null, shapes = [];
+let compare = false, other = null, tool = null, draft = null, shapes = [], showTempoChip = true;
+let liveKind = 'live', delaySeconds = 3, viewApplied = '';
+let skeleton = false, landmarker = null, landmarkerLoading = null, poseBusy = false, lastPoseAt = 0;
 const POSITIONS = [['address', 'Address', 'A'], ['top', 'Top', 'T'], ['impact', 'Impact', 'I'], ['finish', 'Finish', 'F']];
 
 const ready = fetch('/config', { cache: 'no-store' }).then(r => r.json()).then(cfg => {
@@ -246,7 +306,7 @@ function chips(c) {
   add('Carry', s.carry_yd != null ? Math.round(s.carry_yd) : null, 'yd');
   add('Club speed', s.club_speed_mph != null ? Math.round(s.club_speed_mph) : null, 'mph');
   add('Club path', s.club_path_deg != null ? (s.club_path_deg > 0 ? '+' : '') + s.club_path_deg.toFixed(1) : null, '°');
-  if (TV && c?.analysis?.tempo) add('Tempo', c.analysis.tempo.ratio, ': 1');
+  if (TV && showTempoChip && c?.analysis?.tempo) add('Tempo', c.analysis.tempo.ratio, ': 1');
   $('chips').innerHTML = out.join('');
 }
 const esc = t => String(t).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
@@ -254,15 +314,16 @@ const esc = t => String(t).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;'
 // ── the list ──
 function renderList() {
   const el = $('items');
-  if (!clips.length) { el.innerHTML = '<div class="empty">None yet.</div>'; return; }
-  el.innerHTML = clips.map(c => {
+  const shown = $('favs-only').checked ? clips.filter(c => c.favorite) : clips;
+  if (!shown.length) { el.innerHTML = `<div class="empty">${clips.length ? 'No favorites yet: ☆ Favorite keeps a swing.' : 'None yet.'}</div>`; return; }
+  el.innerHTML = shown.map(c => {
     const s = c.shot || {};
     const sub = [when(c), s.carry_yd != null ? `${Math.round(s.carry_yd)} yd carry` : null,
-                 c.analysis?.tempo ? `tempo ${c.analysis.tempo.ratio} : 1` : null,
+                 c.analysis?.tempo ? `tempo ${c.analysis.tempo.ratio} : 1` : null, c.note ? `“${c.note.slice(0, 40)}${c.note.length > 40 ? '…' : ''}”` : null,
                  c.status === 'encoding' ? 'saving…' : c.status === 'failed' ? 'not saved' : null].filter(Boolean).join(' · ');
     return `<div class="item${current?.id === c.id ? ' sel' : ''}" onclick="pick('${c.id}')">
       <img loading="lazy" src="${SC}/clips/${c.id}/poster.jpg" onerror="this.style.visibility='hidden'" alt="">
-      <div><div class="t">${esc(title(c))}${c.reference ? '<span class="badge ref">★ Reference</span>' : ''}${compare && other?.id === c.id ? '<span class="badge cmp">Comparing</span>' : ''}</div><div class="s">${esc(sub)}</div></div></div>`;
+      <div><div class="t">${esc(title(c))}${c.favorite ? '<span class="badge fav">★</span>' : ''}${c.reference ? '<span class="badge ref">Reference</span>' : ''}${compare && other?.id === c.id ? '<span class="badge cmp">Comparing</span>' : ''}</div><div class="s">${esc(sub)}</div></div></div>`;
   }).join('');
 }
 function pick(id) {
@@ -272,7 +333,7 @@ function pick(id) {
   if (compare && current && id !== current.id) { setOther(c); return; }
   // picking an older swing stops the page jumping to each new one; picking the newest starts it again
   $('follow').checked = clips[0]?.id === id;
-  if (live) toggleLive();
+  if (live) toggleLive(liveKind);
   load(c);
 }
 
@@ -288,7 +349,8 @@ function load(c) {
   renderList();
   renderAnalysis();
   if (!same) { draft = null; shapes = (c.drawings || []).map(x => ({ ...x })); renderShapes(); }
-  $('ref-btn').textContent = c.reference ? '★ Reference' : '☆ Reference';
+  $('ref-btn').textContent = c.reference ? '◉ Reference' : '◎ Reference';
+  renderClipCard();
   $('ref-btn').classList.toggle('on', !!c.reference);
   if (same) return;
   drawCurve();
@@ -336,7 +398,7 @@ function paintTime() {
   if (pos) document.querySelectorAll('.key').forEach(k =>
     k.classList.toggle('on', video.paused && Math.abs(t - pos[k.dataset.k]) < 1.5 / fps()));
 }
-(function tick() { paintTime(); syncOther(); requestAnimationFrame(tick); })();
+(function tick() { paintTime(); syncOther(); skeletonTick(); requestAnimationFrame(tick); })();
 $('scrub').addEventListener('input', e => {
   video.pause();
   if (video.duration) video.currentTime = video.duration * e.target.value / 1000;
@@ -411,7 +473,9 @@ addEventListener('resize', () => { drawCurve(); placeDrawing(); });
 // ── compare: another swing beside this one, in step at impact ──
 const videoB = $('video-b');
 function toggleCompare() {
+  if (compare && $('pane-b').classList.contains('overlay')) toggleOverlay(false);
   compare = !compare;
+  $('ovl-btn').style.display = compare ? '' : 'none';
   $('cmp-btn').classList.toggle('on', compare);
   $('pane-b').style.display = compare ? '' : 'none';
   if (compare) {
@@ -474,9 +538,11 @@ function pictureBox() {
 }
 function placeDrawing() {
   const b = pictureBox();
-  Object.assign(svg.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
+  for (const el of [svg, $('grid'), $('skel')])
+    Object.assign(el.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
   svg.setAttribute('viewBox', `0 0 ${b.w} ${b.h}`);
   renderShapes();
+  drawSkeleton();
 }
 function toNorm(e) {
   const r = svg.getBoundingClientRect();
@@ -581,11 +647,12 @@ async function poll() {
     const r = await fetch(`${SC}/api/status`, { cache: 'no-store' });
     status = await r.json();
     paintStatus(status);
+    if (TV && status.view) setTimeout(() => applyView(status.view), 0);
     if (status.version !== version) {
       version = status.version;
       clips = (await (await fetch(`${SC}/api/clips?limit=60`, { cache: 'no-store' })).json()).data;
       const newest = clips[0];
-      if (newest && (TV || $('follow').checked) && !live && newest.id !== latestSeen) showLatest();
+      if (newest && (TV || $('follow').checked) && !live && newest.id !== latestSeen) { showLatest(); viewApplied = ''; }
       else if (current && !live) { const c = clips.find(x => x.id === current.id); if (c) load(c); }
       if (newest) latestSeen = newest.id;
       if (other) other = clips.find(x => x.id === other.id) || other;
@@ -608,9 +675,12 @@ async function poll() {
   setTimeout(poll, live ? 400 : 1000);
 }
 
-function toggleLive() {
+// Live view (aiming the camera, the movement meter) and delay mode (the camera a few seconds
+// behind, to watch your own swing) share the picture.
+function toggleLive(kind = 'live') {
+  if (live && kind !== liveKind) { liveKind = kind; return showLive(); }
+  liveKind = kind;
   live = !live;
-  $('live-btn').classList.toggle('on', live);
   const img = $('live');
   $('controls').style.display = live ? 'none' : '';
   $('tools').style.display = live ? 'none' : '';
@@ -622,18 +692,311 @@ function toggleLive() {
   if (live) {
     video.pause();
     video.style.display = 'none';
-    const rot = status?.rotate || 0, flip = status?.mirror ? ' scaleX(-1)' : '';
-    img.style.transform = `rotate(${rot}deg)${flip}`;
-    img.src = `${SC}/live.mjpg?fps=15`;
-    img.style.display = '';
-    $('meter').style.display = '';
-    $('tag').style.display = ''; $('tag').innerHTML = 'Live<small>aim the camera; swings still save</small>';
+    $('skel').style.display = 'none'; $('skelinfo').style.display = 'none';
     $('note').style.display = 'none'; $('saving').style.display = 'none'; $('chips').innerHTML = '';
+    showLive();
   } else {
     img.src = ''; img.style.display = 'none';
-    video.style.display = '';
-    $('meter').style.display = 'none';
+    video.style.display = ''; $('skel').style.display = '';
+    $('meter').style.display = 'none'; $('delaybar').style.display = 'none';
+    $('live-btn').classList.remove('on'); $('delay-btn').classList.remove('on');
     if (current) { const c = current; current = null; load(c); } else $('tag').style.display = 'none';
+  }
+}
+function showLive() {
+  const img = $('live'), delay = liveKind === 'delay';
+  $('live-btn').classList.toggle('on', !delay); $('delay-btn').classList.toggle('on', delay);
+  const rot = status?.rotate || 0, flip = status?.mirror ? ' scaleX(-1)' : '';
+  img.style.transform = `rotate(${rot}deg)${flip}`;
+  img.src = delay ? `${SC}/delayed.mjpg?seconds=${delaySeconds}&fps=30` : `${SC}/live.mjpg?fps=15`;
+  img.style.display = '';
+  $('meter').style.display = delay || TV ? 'none' : '';
+  $('delaybar').style.display = delay && !TV ? '' : 'none';
+  $('delay-btns').innerHTML = [2, 3, 5, 8].map(n =>
+    `<button class="btn${n === delaySeconds ? ' on' : ''}" onclick="delaySeconds=${n};showLive()">${n} s</button>`).join(' ');
+  $('tag').style.display = '';
+  $('tag').innerHTML = delay ? `Delay · ${delaySeconds} s<small>swing, then look up</small>` : 'Live<small>aim the camera; swings still save</small>';
+}
+
+// ── zoom and grid ──
+const zoomEl = $('zoom'), paneA = $('pane-a');
+let Z = { k: 1, x: 0, y: 0 };
+function applyZoom() {
+  const w = paneA.clientWidth, h = paneA.clientHeight;
+  Z.k = Math.max(1, Math.min(6, Z.k));
+  Z.x = Math.min(0, Math.max(w - w * Z.k, Z.x)); Z.y = Math.min(0, Math.max(h - h * Z.k, Z.y));
+  zoomEl.style.transform = `translate(${Z.x}px, ${Z.y}px) scale(${Z.k})`;
+}
+function zoomAt(f, cx, cy) {
+  Z.x = cx - (cx - Z.x) * f; Z.y = cy - (cy - Z.y) * f; Z.k *= f;
+  if (Z.k < 1) Z = { k: 1, x: 0, y: 0 };
+  applyZoom();
+}
+function zoomBy(f) { zoomAt(f, paneA.clientWidth / 2, paneA.clientHeight / 2); }
+function resetZoom() { Z = { k: 1, x: 0, y: 0 }; applyZoom(); }
+paneA.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = paneA.getBoundingClientRect();
+  zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+const touches = new Map();
+let pinch = null;
+paneA.addEventListener('pointerdown', e => {
+  if (tool) return;                           // drawing has the pointer
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  paneA.setPointerCapture(e.pointerId);
+});
+paneA.addEventListener('pointermove', e => {
+  if (!touches.has(e.pointerId)) return;
+  const prev = touches.get(e.pointerId), r = paneA.getBoundingClientRect();
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size === 2) {
+    const [a, b] = [...touches.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinch) zoomAt(d / pinch, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+    pinch = d;
+  } else if (Z.k > 1) {
+    Z.x += e.clientX - prev.x; Z.y += e.clientY - prev.y; applyZoom();
+  }
+});
+['pointerup', 'pointercancel'].forEach(t => paneA.addEventListener(t, e => { touches.delete(e.pointerId); pinch = null; }));
+function toggleGrid(on) {
+  const g = $('grid');
+  g.classList.toggle('on', on ?? !g.classList.contains('on'));
+  $('grid-btn').classList.toggle('on', g.classList.contains('on'));
+}
+
+// ── overlay: the other swing as a ghost over this one ──
+function toggleOverlay(on) {
+  const b = $('pane-b');
+  b.classList.toggle('overlay', on ?? !b.classList.contains('overlay'));
+  const ov = b.classList.contains('overlay');
+  b.style.opacity = ov ? $('ovl-op').value / 100 : '';
+  $('ovl-btn').classList.toggle('on', ov);
+  $('ovl-op').style.display = ov ? '' : 'none';
+  if (ov) paneA.appendChild(b); else $('screen').insertBefore(b, paneA.nextSibling);
+}
+
+// ── this swing: favorite, note, download, share ──
+function renderClipCard() {
+  const c = current;
+  $('clipcard').style.display = c && c.status === 'ready' ? '' : 'none';
+  if (!c) return;
+  $('fav-btn').textContent = c.favorite ? '★ Favorite' : '☆ Favorite';
+  $('fav-btn').classList.toggle('on', !!c.favorite);
+  if (document.activeElement !== $('note-box')) $('note-box').value = c.note || '';
+  $('dl-btn').href = `${SC}/clips/${c.id}/clip.mp4?download=1`;
+  $('share-btn').style.display = navigator.canShare ? '' : 'none';
+}
+async function saveDetails(changes) {
+  if (!current) return;
+  const id = current.id;
+  Object.assign(current, changes);
+  renderClipCard();
+  try {
+    const r = await fetch(`${SC}/api/clips/${id}/details`, { method: 'POST', body: JSON.stringify(changes) });
+    if (!r.ok) throw new Error();
+  } catch { toast('Could not save that.'); }
+}
+function toggleFavorite() { if (current) saveDetails({ favorite: !current.favorite }); }
+$('note-box').addEventListener('change', e => saveDetails({ note: e.target.value }));
+async function shareClip() {
+  if (!current) return;
+  try {
+    const blob = await (await fetch(`${SC}/clips/${current.id}/clip.mp4`)).blob();
+    const file = new File([blob], `swing-${current.id}.mp4`, { type: 'video/mp4' });
+    if (navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: title(current) });
+  } catch (e) { if (e.name !== 'AbortError') toast('Could not share it: use Download.'); }
+}
+
+// ── swing arc: the whole swing in one picture ──
+// Frames from address to finish, picked at equal amounts of motion (so the fast downswing gets
+// as many as the slow backswing), and from each only what moved since address: the club and
+// the body at every stage, over one still background.
+const arcCache = {};
+async function showArc() {
+  const c = current;
+  if (!c || c.status !== 'ready') return;
+  if (!arcCache[c.id]) {
+    toast('Making the swing arc…');
+    try { arcCache[c.id] = await makeArc(c); } catch (e) { return toast('Could not make it: ' + e.message); }
+  }
+  $('arc-img').src = arcCache[c.id];
+  $('arc-save').href = arcCache[c.id];
+  $('arc-save').download = `swing-arc-${c.id}.jpg`;
+  $('arc').style.display = '';
+}
+function arcTimes(c, n = 16) {
+  const a = c.analysis, p = a?.positions || {};
+  const t0 = p.address ?? Math.max(0, c.impact_offset - 1.3), t1 = p.finish ?? Math.min(c.duration, c.impact_offset + 0.6);
+  const m = a?.motion || [], hz = a?.motion_hz || 60;
+  const from = Math.round(t0 * hz), to = Math.min(m.length - 1, Math.round(t1 * hz));
+  let total = 0;
+  for (let i = from; i <= to; i++) total += m[i];
+  if (!m.length || total <= 0) return Array.from({ length: n }, (_, k) => t0 + (t1 - t0) * k / (n - 1));
+  const out = [];
+  let acc = 0, next = 0;
+  for (let i = from; i <= to && out.length < n; i++) {
+    acc += m[i];
+    if (acc >= next) { out.push(i / hz); next += total / (n - 1); }
+  }
+  if (out[out.length - 1] < t1 - 0.02) out.push(t1);
+  return out;
+}
+function seekFrame(v, t) {
+  return new Promise((ok, fail) => {
+    const done = () => { v.removeEventListener('seeked', done); ok(); };
+    v.addEventListener('seeked', done);
+    v.onerror = () => fail(new Error('the clip did not load'));
+    v.currentTime = t;
+  });
+}
+async function makeArc(c) {
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.crossOrigin = 'anonymous'; v.preload = 'auto';
+  v.src = `${SC}/clips/${c.id}/clip.mp4`;
+  await new Promise((ok, fail) => { v.onloadeddata = ok; v.onerror = () => fail(new Error('the clip did not load')); });
+  const W = Math.min(1280, v.videoWidth), H = Math.round(W * v.videoHeight / v.videoWidth);
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  const times = arcTimes(c);
+  await seekFrame(v, Math.max(0, times[0] - 0.05));
+  g.drawImage(v, 0, 0, W, H);
+  const bg = g.getImageData(0, 0, W, H), out = g.getImageData(0, 0, W, H);
+  for (const t of times) {
+    await seekFrame(v, t + 0.5 / (c.fps || 120));
+    g.drawImage(v, 0, 0, W, H);
+    const f = g.getImageData(0, 0, W, H).data, b = bg.data, o = out.data;
+    for (let i = 0; i < f.length; i += 4) {
+      if (Math.abs(f[i] - b[i]) + Math.abs(f[i + 1] - b[i + 1]) + Math.abs(f[i + 2] - b[i + 2]) > 70) {
+        o[i] = f[i]; o[i + 1] = f[i + 1]; o[i + 2] = f[i + 2];
+      }
+    }
+  }
+  g.putImageData(out, 0, 0);
+  return cv.toDataURL('image/jpeg', 0.9);
+}
+
+// ── skeleton: the spine, arms and legs traced on each frame ──
+// Google's MediaPipe pose landmarker (Apache 2.0), run in this browser on the frame on screen;
+// the swing camera serves its files (/pose). Each frame's answer is kept, so a loop is traced
+// once. Down the line it sees the spine and the near side best; a hidden limb is left out.
+const poseCache = new Map();
+const BONES = [[11, 13], [13, 15], [12, 14], [14, 16], [11, 12], [23, 24], [11, 23], [12, 24],
+               [23, 25], [25, 27], [27, 31], [24, 26], [26, 28], [28, 32], [7, 8]];
+async function loadLandmarker() {
+  if (landmarker) return landmarker;
+  if (!landmarkerLoading) landmarkerLoading = (async () => {
+    const vision = await import(`${SC}/pose/vision_bundle.mjs`);
+    const files = await vision.FilesetResolver.forVisionTasks(`${SC}/pose`);
+    const make = delegate => vision.PoseLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetPath: `${SC}/pose/pose_landmarker_full.task`, delegate },
+      runningMode: 'IMAGE', numPoses: 1 });
+    try { landmarker = await make('GPU'); } catch { landmarker = await make('CPU'); }
+    return landmarker;
+  })().catch(e => { landmarkerLoading = null; throw e; });
+  return landmarkerLoading;
+}
+async function toggleSkeleton(on) {
+  skeleton = on ?? !skeleton;
+  $('skel-btn').classList.toggle('on', skeleton);
+  if (!skeleton) { drawSkeleton(); return; }
+  if (status && status.pose === false) {
+    skeleton = false; $('skel-btn').classList.remove('on');
+    return toast('The skeleton view is still downloading on the sim PC (or run: python swingcam_server.py --get-pose).');
+  }
+  try { await loadLandmarker(); } catch (e) {
+    skeleton = false; $('skel-btn').classList.remove('on');
+    return toast('The skeleton view could not start: ' + e.message);
+  }
+  drawSkeleton();
+}
+function frameNo() { return Math.floor(video.currentTime * fps() + 0.001); }
+function skeletonTick() {
+  if (!skeleton || !landmarker || !current || live || video.readyState < 2 || poseBusy) return;
+  const key = `${current.id}:${frameNo()}`;
+  if (poseCache.has(key)) return drawSkeleton();
+  // while playing, at most ~15 a second, so the picture stays smooth on a slow PC
+  if (!video.paused && performance.now() - lastPoseAt < 66) return;
+  poseBusy = true;
+  try {
+    const r = landmarker.detect(video);
+    poseCache.set(key, r.landmarks?.[0] || null);
+    if (poseCache.size > 4000) poseCache.delete(poseCache.keys().next().value);
+  } catch (e) { console.warn('pose', e); }
+  lastPoseAt = performance.now();
+  poseBusy = false;
+  drawSkeleton();
+}
+function angleAt(a, b, c) {        // the angle at b, in degrees, in picture pixels
+  const v1 = [a.x - b.x, a.y - b.y], v2 = [c.x - b.x, c.y - b.y];
+  const d = Math.acos((v1[0] * v2[0] + v1[1] * v2[1]) / (Math.hypot(...v1) * Math.hypot(...v2) || 1));
+  return d * 180 / Math.PI;
+}
+function drawSkeleton() {
+  const cv = $('skel'), b = pictureBox(), info = $('skelinfo');
+  const W = Math.round(b.w * devicePixelRatio), H = Math.round(b.h * devicePixelRatio);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, W, H);
+  const lm = skeleton && current && !live ? poseCache.get(`${current.id}:${frameNo()}`) : null;
+  info.style.display = lm ? '' : 'none';
+  if (!lm) return;
+  const P = i => ({ x: lm[i].x * W, y: lm[i].y * H, ok: (lm[i].visibility ?? 1) > 0.5 });
+  const lw = 3 * devicePixelRatio;
+  g.lineCap = 'round'; g.lineWidth = lw; g.strokeStyle = 'rgba(127,224,255,0.95)';
+  for (const [i, j] of BONES) {
+    const p = P(i), q = P(j);
+    if (!p.ok || !q.ok) continue;
+    g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(q.x, q.y); g.stroke();
+  }
+  g.fillStyle = '#fff';
+  for (const i of [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]) {
+    const p = P(i); if (!p.ok) continue;
+    g.beginPath(); g.arc(p.x, p.y, 3.5 * devicePixelRatio, 0, 7); g.fill();
+  }
+  // the spine: mid-shoulders to mid-hips, drawn long and yellow, and its tilt from upright
+  const sh = { x: (lm[11].x + lm[12].x) / 2 * W, y: (lm[11].y + lm[12].y) / 2 * H };
+  const hp = { x: (lm[23].x + lm[24].x) / 2 * W, y: (lm[23].y + lm[24].y) / 2 * H };
+  const dx = sh.x - hp.x, dy = sh.y - hp.y;
+  g.strokeStyle = '#f5c95c'; g.lineWidth = lw * 1.4;
+  g.beginPath(); g.moveTo(hp.x - dx * 0.25, hp.y - dy * 0.25); g.lineTo(sh.x + dx * 0.35, sh.y + dy * 0.35); g.stroke();
+  const spine = Math.abs(Math.atan2(dx, -dy) * 180 / Math.PI);
+  const rows = [`Spine tilt <b>${spine.toFixed(0)}°</b>`];
+  const knee = (h, k, a) => P(h).ok && P(k).ok && P(a).ok ? angleAt(P(h), P(k), P(a)) : null;
+  const elbow = (s2, e, w) => P(s2).ok && P(e).ok && P(w).ok ? angleAt(P(s2), P(e), P(w)) : null;
+  const kl = knee(23, 25, 27), kr = knee(24, 26, 28), el = elbow(11, 13, 15), er = elbow(12, 14, 16);
+  if (kl != null || kr != null) rows.push(`Knees <b>${[kl, kr].filter(x => x != null).map(x => x.toFixed(0) + '°').join(' · ')}</b>`);
+  if (el != null || er != null) rows.push(`Elbows <b>${[el, er].filter(x => x != null).map(x => x.toFixed(0) + '°').join(' · ')}</b>`);
+  info.innerHTML = rows.join('<br>');
+}
+
+// ── the TV follows the view chosen on the iPad (the Camera tab) ──
+// /replay?tv shows what [the swing camera's] /api/view says: the newest swing, the live camera or
+// delay mode, at the chosen speed, with the chosen overlays.
+function applyView(v) {
+  if (!TV || !v) return;
+  const key = JSON.stringify(v);
+  if (key === viewApplied) return;
+  viewApplied = key;
+  if (v.speed && v.speed !== speed) setSpeed(v.speed);
+  toggleGrid(!!v.grid);
+  if (!!v.skeleton !== skeleton) toggleSkeleton(!!v.skeleton);
+  svg.style.visibility = v.drawings === false ? 'hidden' : '';
+  showTempoChip = v.tempo !== false;
+  if (current) chips(current);
+  // the ghost: the reference swing over the newest one
+  const ref = clips.find(c => c.reference && c.status === 'ready');
+  if (v.ghost && ref && current && ref.id !== current.id) {
+    if (!compare) toggleCompare();
+    if (other?.id !== ref.id) setOther(ref);
+    $('ovl-op').value = Math.round((v.ghost_opacity || 0.5) * 100);
+    toggleOverlay(true);
+  } else if (compare) { toggleOverlay(false); toggleCompare(); }
+  const mode = v.mode || 'replay';
+  if (mode === 'replay' && live) toggleLive(liveKind);
+  else if (mode !== 'replay') {
+    delaySeconds = v.delay_seconds || 3;
+    if (!live) toggleLive(mode); else { liveKind = mode; showLive(); }
   }
 }
 
@@ -654,7 +1017,11 @@ function toggleFullscreen() {
 }
 setInterval(() => { if (clips.length) renderList(); }, 30000);   // "just now" -> "2 min ago"
 
-ready.then(() => { setSpeed(speed); poll(); });
+ready.then(() => {
+  setSpeed(speed); poll();
+  const d = Number(new URLSearchParams(location.search).get('delay'));
+  if (d) { delaySeconds = d; toggleLive('delay'); }
+});
 </script>
 </body>
 </html>
