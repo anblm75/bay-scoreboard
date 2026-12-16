@@ -179,6 +179,20 @@ class Matching(unittest.TestCase):
         other = cam.on_shot({"id": "s6", "fired_at": now - 0.2})
         self.assertNotEqual(other, cid)
 
+    def test_favorites_are_kept_too(self):
+        cam, now = self.make(keep_clips=1)
+        cam._swing(now - 3, 9)
+        first = self.wait(cam, 1)[0]["id"]
+        cam.store.update(first, favorite=True)
+        for k in range(1, 3):
+            cam._swing(now - 3 + k * 0.6, 9)
+        for _ in range(60):
+            if len([c for c in cam.store.recent() if c.get("status") == "ready"]) >= 2 and not cam.jobs:
+                break
+            time.sleep(0.05)
+        time.sleep(0.2)
+        self.assertIn(first, [c["id"] for c in cam.store.recent()])
+
     def test_old_clips_go_but_not_the_reference(self):
         cam, now = self.make(keep_clips=2)
         cam._swing(now - 3, 9)
@@ -347,6 +361,36 @@ class Http(unittest.TestCase):
         self.assertIsNone(json.loads(self.post("/api/reference", {"id": None}).read())["reference"])
         with self.assertRaises(urllib.error.HTTPError):
             self.post("/api/reference", {"id": "nope"})
+
+    def test_a_star_and_a_note(self):
+        clip = json.loads(self.post("/api/clips/20261215-120000-000/details", {"favorite": True, "note": " smooth "}).read())
+        self.assertEqual((clip["favorite"], clip["note"]), (True, "smooth"))
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.post("/api/clips/20261215-120000-000/details", {"favorite": "yes"})
+        self.assertEqual(e.exception.code, 400)
+        r = self.get("/clips/20261215-120000-000/clip.mp4?download=1")
+        self.assertIn("attachment", r.headers["Content-Disposition"])
+
+    def test_the_tv_view_is_set_and_checked(self):
+        v = json.loads(self.post("/api/view", {"skeleton": True, "mode": "delay", "delay_seconds": 5}).read())
+        self.assertEqual((v["skeleton"], v["mode"], v["delay_seconds"], v["speed"]), (True, "delay", 5, 0.25))
+        self.assertEqual(json.loads(self.get("/api/status").read())["view"]["mode"], "delay")
+        for bad in ({"mode": "party"}, {"speed": 3}, {"skeleton": 1}, {"ghost_opacity": 2}, {"nope": True}, {}):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                self.post("/api/view", bad)
+            self.assertEqual(e.exception.code, 400, bad)
+        self.post("/api/view", {"mode": "replay", "skeleton": False})
+
+    def test_delayed_stream_is_served(self):
+        r = self.get("/delayed.mjpg?seconds=0.5&fps=5")
+        self.assertIn("multipart/x-mixed-replace", r.headers["Content-Type"])
+        r.close()
+
+    def test_pose_files_only_by_name(self):
+        for path in ("/pose/../swingcam.py", "/pose/vision_bundle.mjs"):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                self.get(path)
+            self.assertEqual(e.exception.code, 404)
 
     def test_save_now(self):
         cid = json.loads(self.get("/api/capture?seconds=1", method="POST").read())["id"]

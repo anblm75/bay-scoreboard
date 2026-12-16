@@ -150,6 +150,14 @@ class RingBuffer:
         with self.lock:
             return [f for f in self.frames if t0 <= f[0] <= t1]
 
+    def at(self, t):
+        """The frame showing the moment t (the last one taken at or before it), or None."""
+        with self.lock:
+            for f in reversed(self.frames):
+                if f[0] <= t:
+                    return f
+        return None
+
     def oldest(self):
         with self.lock:
             return self.frames[0][0] if self.frames else None
@@ -670,6 +678,48 @@ def analyse_swing(samples, impact, t0, t1, threshold, hz=60):
             "tempo": tempo, "motion": curve, "motion_hz": hz}
 
 
+def clean_details(d):
+    """A page's changes to a clip's own details: favorite (a star) and a short note."""
+    if not isinstance(d, dict):
+        return None
+    out = {}
+    if "favorite" in d:
+        if not isinstance(d["favorite"], bool):
+            return None
+        out["favorite"] = d["favorite"]
+    if "note" in d:
+        if not isinstance(d["note"], str) or len(d["note"]) > 500:
+            return None
+        out["note"] = d["note"].strip()
+    return out or None
+
+
+VIEW_DEFAULTS = {"mode": "replay", "delay_seconds": 3, "speed": 0.25, "skeleton": False, "grid": False,
+                 "drawings": True, "tempo": True, "ghost": False, "ghost_opacity": 0.5}
+VIEW_CHOICES = {"mode": ("replay", "delay", "live"), "delay_seconds": (2, 3, 5, 8),
+                "speed": (0.125, 0.25, 0.5, 1)}
+
+
+def clean_view(d):
+    """Changes to what the TV shows (from the iPad's Camera tab), checked; None if not valid."""
+    if not isinstance(d, dict) or not d:
+        return None
+    out = {}
+    for k, v in d.items():
+        if k not in VIEW_DEFAULTS:
+            return None
+        if k in VIEW_CHOICES:
+            if v not in VIEW_CHOICES[k] or isinstance(v, bool):
+                return None
+        elif k == "ghost_opacity":
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or not 0.1 <= v <= 0.9:
+                return None
+        elif not isinstance(v, bool):
+            return None
+        out[k] = v
+    return out
+
+
 def write_stills(ffmpeg, frames, folder, indices, filters, height=360):
     """key-<name>.jpg: the frame at each key position, small, for the page's strip."""
     vf = ",".join(list(filters) + ["scale=-2:%d" % height])
@@ -705,6 +755,52 @@ def clean_drawings(shapes):
             return None
         out.append({"type": sh["type"], "points": clean, "color": color})
     return out
+
+
+# ── the skeleton view's pose model ──────────────────────────────────────────
+# The skeleton is drawn by the page, in the browser, with Google's MediaPipe pose landmarker
+# (Apache 2.0). Its code and model are too big for the repository, so they are fetched once
+# into local/pose and served from here.
+
+POSE_VERSION = "1.4.0"
+POSE_PACKAGE = "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-%s.tgz" % POSE_VERSION
+POSE_MODEL = ("https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/"
+              "float16/latest/pose_landmarker_full.task")
+POSE_FILES = {   # served name: name inside the npm package (None: the model)
+    "vision_bundle.mjs": "package/vision_bundle.mjs",
+    "vision_wasm_internal.js": "package/wasm/vision_wasm_internal.js",
+    "vision_wasm_internal.wasm": "package/wasm/vision_wasm_internal.wasm",
+    "LICENSE": "package/LICENSE",
+    "pose_landmarker_full.task": None,
+}
+
+
+def pose_ready(folder):
+    return all((Path(folder) / n).is_file() for n in POSE_FILES)
+
+
+def fetch_pose(folder):
+    """Download the pose landmarker into `folder` (about 25 MB, once). True when it is there."""
+    import io
+    import tarfile
+    import urllib.request
+    folder = Path(folder)
+    if pose_ready(folder):
+        return True
+    folder.mkdir(parents=True, exist_ok=True)
+    log("fetching the skeleton view's pose model (once, about 25 MB)…")
+    with urllib.request.urlopen(POSE_PACKAGE, timeout=120) as r:
+        package = tarfile.open(fileobj=io.BytesIO(r.read()), mode="r:gz")
+    for name, member in POSE_FILES.items():
+        if member:
+            data = package.extractfile(member).read()
+            (folder / (name + ".part")).write_bytes(data)
+            os.replace(folder / (name + ".part"), folder / name)
+    with urllib.request.urlopen(POSE_MODEL, timeout=120) as r:
+        (folder / "model.part").write_bytes(r.read())
+    os.replace(folder / "model.part", folder / "pose_landmarker_full.task")
+    log("pose model ready")
+    return True
 
 
 # ── clips ───────────────────────────────────────────────────────────────────
@@ -791,7 +887,8 @@ class ClipStore:
 
     def prune(self):
         with self.lock:
-            old = sorted((m for m in self.clips.values() if m.get("created_at") and not m.get("reference")),
+            old = sorted((m for m in self.clips.values() if m.get("created_at") and not m.get("reference")
+                          and not m.get("favorite")),
                          key=lambda m: m["created_at"], reverse=True)[self.keep:]
             for m in old:
                 del self.clips[m["id"]]
@@ -860,6 +957,12 @@ class SwingCam:
         self.work = threading.Condition(self.lock)
         self.started_at = time.time()
         self.swings_seen = 0
+        self.view_file = Path(self.s["clips_dir"]) / "view.json"
+        self.view = dict(VIEW_DEFAULTS)
+        try:
+            self.view.update(clean_view(json.loads(self.view_file.read_text(encoding="utf-8"))) or {})
+        except (OSError, ValueError):
+            pass
         threading.Thread(target=self._worker, daemon=True, name="swingcam-clips").start()
 
     # inputs
@@ -1023,6 +1126,15 @@ class SwingCam:
             self.feed = ShotFeed(api_host, api_port, self.on_shot, api_token)
             self.feed.start()
 
+    def set_view(self, changes):
+        with self.lock:
+            self.view.update(changes)
+            view = dict(self.view)
+        tmp = self.view_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(view), encoding="utf-8")
+        os.replace(tmp, self.view_file)
+        return view
+
     def status(self):
         now = time.time()
         latest = self.store.recent(1)
@@ -1039,7 +1151,7 @@ class SwingCam:
             "trigger": self.trigger, "rotate": int(self.s["rotate"]) % 360, "mirror": bool(self.s["mirror"]),
             "saving": len(self.jobs),
             "latest": latest[0] if latest else None, "version": self.store.version,
-            "reference": self.store.reference(),
+            "reference": self.store.reference(), "view": dict(self.view),
         }
 
 
