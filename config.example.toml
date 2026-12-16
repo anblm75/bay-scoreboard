@@ -92,3 +92,37 @@ tv_corner = "bottom-right"   # or "top-right", "bottom-left", "top-left"
 # A standings page to show at /league, e.g. an SGT tour's embed:
 #   'https://simulatorgolftour.com/embed/tour/<tour id>/standings/net?theme=dark'
 embed_url = ''
+
+[launcher]
+# The sim launcher (launcher.py, the desktop "Golf Sim" shortcut): asks Play or Range, then starts
+# the services, sets the mode, opens the floor and TV pages on their screens, and starts GSPro last.
+# `python launcher.py --list-displays` names the screens; the launcher's "Screens" button shows each
+# screen's number on the screen itself and saves the choice (local/launcher.json, over these).
+port = 7489              # the launcher's own window (this PC only)
+# What starts the bay-ops services: the command the old "Start Sim" shortcut ran, relative to this
+# folder. Skipped when the scoreboard already answers (a second launch only switches the mode).
+services = ["..\\bay-ops\\start_managed.bat"]
+services_timeout = 120   # seconds to wait for them
+# The services to wait for, by their [<name>] port above. The scoreboard must answer; the others
+# are only reported.
+wait_for = ["server", "api", "tv", "floor", "ipad", "swingcam"]
+new_range_session = true # choosing Range starts the range stats afresh
+# GSPro: its .exe ("" = look in the usual places, C:\GSProV1\...). Started last, and only if it is
+# not already running.
+gspro = ""
+gspro_args = []
+gspro_delay = 3          # seconds after the services are up, so nothing misses GSPro's first shot
+chrome = ""              # Chrome's path ("" = the usual places)
+close_after = 4          # seconds the "All set" message shows before the launcher closes
+others_wait = 20         # once the scoreboard answers, how long to wait for the rest before going on
+
+# The pages put on their own screens, full screen. display: a screen number (as Screens and
+# --list-displays show it), "auto" (the floor: the last screen that is not the main one) or "off".
+# The pages follow the mode by themselves, so a mode change never needs them reopened. A page
+# already open (by bay-ops, say) is left alone.
+[launcher.windows.floor]
+url = "/floor"
+display = "auto"
+[launcher.windows.tv]
+url = "/tv"
+display = "off"          # set once the TV has its own HDMI output
