@@ -33,6 +33,9 @@ port = 7484      # bay-remote: the iPad's FLOOR tab switches between Play and Ra
 # The shots are GSPro's own range record, which bay-capture stores: its database, read-only.
 db = "../bay-capture/mcp/gspro.sqlite"
 state_file = "local/range_state.json"   # the mode and the session start, kept over a restart
+# Practice history (/range/history): each range session's per-club summary (distance, accuracy,
+# strike, launch, shape, tempo, favorite swings, a note), saved as you hit. Never every shot.
+history_file = "local/range_history.sqlite"
 demo = false                            # made-up shots instead (also: scoreboard_server.py --demo-range)
 # GSPro names a shot's club only by its place in the bag. If a club shows the wrong name, hit one
 # ball with it and set its number here, e.g. 21 = "9 Iron" (the number is in /range/shots, club_index).

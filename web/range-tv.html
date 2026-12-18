@@ -103,11 +103,13 @@ body.awake .tools { opacity: 1; }
   <div class="side">
     <div class="board" id="last"></div>
     <div class="board" id="session"></div>
-    <div class="board plot"><h2><span>Where they landed</span><b id="plot-club"></b></h2><canvas id="plot"></canvas></div>
+    <div class="board plot"><h2><span id="plot-title">Where they landed</span><b id="plot-club"></b></h2><canvas id="plot"></canvas></div>
   </div>
 </div>
 <div class="msg" id="msg"></div>
+<iframe id="history" title="Practice history" style="display:none;position:fixed;inset:0;width:100%;height:100%;border:0;z-index:20;background:#123a2b"></iframe>
 <div class="tools">
+  <button onclick="RangeData.setView({ chart: view.chart === 'all' ? 'club' : 'all' }).then(refreshView)">This club / all clubs</button>
   <button onclick="RangeData.newSession().then(show)">New session</button>
   <button onclick="RangeData.setMode('play')">Back to Play</button>
 </div>
@@ -119,6 +121,28 @@ const F = RangeData.f;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const EMBEDDED = window.parent !== window;     // inside the TV tab, which switches modes itself
 let data = null, SC = null, speed = 0.25, idle = 'replay', clipShown = null;
+let view = { chart: 'club', tv: 'live' }, usual = new Map();
+
+// This session's carry against the usual (the saved sessions of the last 30 days): "158 ▲3".
+function usualCell(c) {
+  const u = usual.get(c.club);
+  if (!u || u.carry == null) return '–';
+  const d = c.carry != null ? Math.round(c.carry - u.carry) : 0;
+  return `${Math.round(u.carry)}${d ? ` <span style="color:${d > 0 ? '#1f7a52' : '#d0342c'}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>` : ''}`;
+}
+async function refreshUsual() { try { usual = await RangeData.usual(30); show(); } catch { /* no history yet */ } }
+// The iPad's choices: the landing chart's club or all clubs, and the practice history over the TV.
+async function refreshView() {
+  try {
+    const v = await RangeData.view();
+    const changed = JSON.stringify(v) !== JSON.stringify(view);
+    view = v;
+    const hist = $('history');
+    if (view.tv === 'history' && !hist.src) { hist.src = '/range/history?tv'; hist.style.display = ''; }
+    if (view.tv !== 'history' && hist.src) { hist.removeAttribute('src'); hist.style.display = 'none'; }
+    if (changed) show();
+  } catch { /* keep what is shown */ }
+}
 
 // ── the numbers ──
 function show(d) {
@@ -146,10 +170,11 @@ function show(d) {
 
   $('session').innerHTML = `<h2><span>This session</span><b>${shots.length} ${shots.length === 1 ? 'ball' : 'balls'}</b></h2>` +
     (!clubs.length ? '<div class="empty">Averages by club build up as you hit.</div>' : `
-    <table><tr><th>Club</th><th>Balls</th><th>Carry</th><th>Total</th><th>Ball</th><th>Offline</th></tr>
+    <table><tr><th>Club</th><th>Balls</th><th>Carry</th>${usual.size ? '<th title="Your average over the last 30 days of saved sessions">Usual</th>' : ''}<th>Total</th><th>Ball</th><th>Offline</th></tr>
     ${clubs.map(c => `<tr class="${c.club === last?.club ? 'on' : ''}">
       <td>${esc(c.club)}</td><td>${c.n}</td>
       <td>${F.yd(c.carry)}${c.carry_sd != null ? ` <small>±${Math.round(c.carry_sd)}</small>` : ''}</td>
+      ${usual.size ? `<td><small>${usualCell(c)}</small></td>` : ''}
       <td>${F.yd(c.total)}</td><td>${F.mph(c.ball)}</td><td>${F.side(c.offline)}</td></tr>`).join('')}
     </table>`);
 
@@ -158,46 +183,13 @@ function show(d) {
       <div class="c">${esc(s.club || '')}</div>
       <div class="v">${F.yd(s.carry_yd)}<small>${F.side(s.offline_yd)}</small></div></div>`).join('');
 
+  // The landing chart: the club being hit (switches when the club is changed in GSPro), or every
+  // club a colour each; the iPad's Range tab picks (/range/view chart).
+  const all = view.chart === 'all';
   const club = clubs.find(c => c.club === last?.club);
-  $('plot-club').textContent = club ? `${club.club} · ${club.n}` : '';
-  drawPlot(club);
-}
-
-// Top-down: where each ball with this club landed, the target line up the middle; the newest is gold.
-function drawPlot(club) {
-  const cv = $('plot'), r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-  cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr);
-  const g = cv.getContext('2d'); g.scale(dpr, dpr);
-  const w = r.width, h = r.height;
-  g.clearRect(0, 0, w, h);
-  const pts = (club?.shots || []).filter(s => s.carry_yd != null && s.offline_yd != null).slice(-20);
-  if (!pts.length) {
-    g.fillStyle = '#86a093'; g.font = `400 ${Math.max(12, h * 0.08)}px Lexend, sans-serif`; g.textAlign = 'center';
-    g.fillText('No shots with this club yet', w / 2, h / 2); return;
-  }
-  const carries = pts.map(s => s.carry_yd);
-  const lo = Math.max(0, Math.floor((Math.min(...carries) - 15) / 10) * 10), hi = Math.ceil((Math.max(...carries) + 10) / 10) * 10;
-  const side = Math.max(15, ...pts.map(s => Math.abs(s.offline_yd) + 5));
-  const pad = 26, X = v => w / 2 + v / side * (w / 2 - pad), Y = v => h - pad - (v - lo) / (hi - lo) * (h - 2 * pad);
-  g.strokeStyle = '#dfe9e2'; g.lineWidth = 1; g.fillStyle = '#86a093';
-  g.font = `400 ${Math.max(11, Math.min(15, h * 0.05))}px Lexend, sans-serif`; g.textAlign = 'left'; g.textBaseline = 'middle';
-  const step = (hi - lo) > 80 ? 20 : 10;
-  for (let v = lo; v <= hi; v += step) { g.beginPath(); g.moveTo(pad, Y(v)); g.lineTo(w - 4, Y(v)); g.stroke(); g.fillText(v, 2, Y(v)); }
-  g.strokeStyle = '#1f7a52'; g.setLineDash([6, 6]); g.lineWidth = 2;
-  g.beginPath(); g.moveTo(X(0), pad / 2); g.lineTo(X(0), h - pad / 2); g.stroke(); g.setLineDash([]);
-  if (club.carry != null && club.offline != null) {       // the average, and one spread either way
-    const sx = (club.spread ?? 0) / side * (w / 2 - pad), sy = (club.carry_sd ?? 0) / (hi - lo) * (h - 2 * pad);
-    g.fillStyle = 'rgba(31,122,82,.12)'; g.strokeStyle = 'rgba(31,122,82,.5)';
-    g.beginPath(); g.ellipse(X(club.offline), Y(club.carry), Math.max(sx, 6), Math.max(sy, 6), 0, 0, Math.PI * 2); g.fill(); g.stroke();
-  }
-  pts.forEach((s, i) => {
-    const newest = i === pts.length - 1;
-    g.beginPath(); g.arc(X(s.offline_yd), Y(s.carry_yd), newest ? 9 : 6, 0, Math.PI * 2);
-    g.fillStyle = newest ? '#f5c95c' : '#163a2c'; g.fill();
-    if (newest) { g.strokeStyle = '#8a6a08'; g.lineWidth = 2; g.stroke(); }
-  });
-  g.fillStyle = '#4d6b5d'; g.textAlign = 'center';
-  g.fillText('L', pad + 6, h - 8); g.fillText('R', w - 10, h - 8);
+  $('plot-title').textContent = all ? 'Where they landed · all clubs' : 'Where they landed';
+  $('plot-club').textContent = all ? `${clubs.length} ${clubs.length === 1 ? 'club' : 'clubs'} · ${shots.length}` : club ? `${club.club} · ${club.n}` : '';
+  RangeData.drawLanding($('plot'), shots, { all, club: last?.club });
 }
 
 async function refresh() {
@@ -267,7 +259,10 @@ fetch('/config', { cache: 'no-store' }).then(r => r.json()).then(cfg => {
   pollCamera();
 }).catch(() => {});
 refresh();
+refreshView(); refreshUsual();
 setInterval(refresh, 1500);
+setInterval(refreshView, 1500);
+setInterval(refreshUsual, 60000);
 setInterval(pollCamera, 1500);
 addEventListener('resize', () => show());
 </script>

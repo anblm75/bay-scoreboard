@@ -21,6 +21,12 @@ the page where each is.
                    `swing`: the newest shot's club path and face for the floor's swing lines
     POST /range/swing-lines {"on": true | false}   the swing lines on the range floor (the iPad)
     POST /range/session {"action": "new" | "all"}   start the stats again, or show every shot
+    /range/history                                 practice history: gapping chart, trends by club, past
+                                                   sessions (TV, iPad, phone; ?tv for the TV, set from the iPad)
+    /range/history/sessions?days=N                 the saved sessions' per-club summaries, newest first
+    POST /range/history/sessions/<id> {"note": "..."} | {"delete": true}
+    GET/POST /range/view {"chart": "club"|"all", "tv": "live"|"history", "club": name|null}
+                                                   what the TV shows in Range mode (the iPad sets it)
     /floor/config  bay-floor's own /config (the hitting area and tiles), fetched here
     /manifest.webmanifest, /icon-*.png             installable as an app
     /config   the ports and settings the pages need     /health
@@ -34,9 +40,10 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import range_data
+import range_history
 import scoreboard_config as cfg
 import webguard
 
@@ -50,7 +57,8 @@ PAGES = {**{p: "index.html" for p in DASHBOARD},
          "/verify": "verify.html", "/verify.html": "verify.html",
          "/league": "league.html", "/league.html": "league.html",
          "/replay": "replay.html", "/replay.html": "replay.html",
-         "/floor": "floor.html", "/range/tv": "range-tv.html", "/range": "range.html"}
+         "/floor": "floor.html", "/range/tv": "range-tv.html", "/range": "range.html",
+         "/range/history": "range-history.html"}
 STATIC = {"/data.js": ("data.js", "text/javascript; charset=utf-8"),
           "/range.js": ("range.js", "text/javascript; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -88,12 +96,21 @@ def _here(p):
 
 
 def make_range(demo=False):
-    return range_data.Range(
+    demo = demo or cfg.get("range.demo", False)
+    # the demo's made-up sessions go in a file of their own, never in the real history
+    hist_file = _here(cfg.get("range.history_file", "local/range_history.sqlite"))
+    if demo:
+        hist_file = hist_file.with_name(hist_file.stem + "_demo" + hist_file.suffix)
+    history = range_history.History(hist_file, swingcam_port=cfg.get("swingcam.port", 7487))
+    rng = range_data.Range(
         _here(cfg.get("range.db")), _here(cfg.get("range.state_file")),
         clubs=cfg.get("range.clubs", {}), api_port=cfg.get("api.port"),
-        api_token=cfg.get("swingcam.api_token", ""), demo=demo or cfg.get("range.demo", False),
+        api_token=cfg.get("swingcam.api_token", ""), demo=demo, history=history,
         pcap_path=_here(cfg.get("range.swing.pcap")) if cfg.get("range.swing.pcap", "") else None,
         clear_after=cfg.get("range.swing.clear_after", 20))
+    if demo:
+        range_history.seed_demo(history, rng.club_name)
+    return rng
 
 
 RANGE = make_range()
@@ -177,6 +194,23 @@ class Handler(webguard.Guard, BaseHTTPRequestHandler):
                 return self._json(RANGE.set_swing_lines(body.get("on")))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
+        if path == "/range/view":
+            try:
+                return self._json(RANGE.set_view(body))
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+        if path.startswith("/range/history/sessions/") and RANGE.history:
+            try:
+                sid = int(path.rsplit("/", 1)[1])
+            except ValueError:
+                return self._json({"error": "no such session"}, 404)
+            if body.get("delete") is True:
+                ok = RANGE.history.delete(sid)
+            elif isinstance(body.get("note"), str):
+                ok = RANGE.history.set_note(sid, body["note"])
+            else:
+                return self._json({"error": "send {\"note\": \"...\"} or {\"delete\": true}"}, 400)
+            return self._json({"ok": True}) if ok else self._json({"error": "no such session"}, 404)
         if path == "/range/session":
             if body.get("action") == "new":
                 RANGE.new_session()
@@ -213,6 +247,16 @@ class Handler(webguard.Guard, BaseHTTPRequestHandler):
             return self._json(RANGE.mode())
         if path == "/range/shots":
             return self._json(RANGE.shots())
+        if path == "/range/view":
+            return self._json(RANGE.view())
+        if path == "/range/history/sessions" and RANGE.history:
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                days = float(q.get("days", ["0"])[0]) or None
+            except ValueError:
+                days = None
+            return self._json({"sessions": RANGE.history.sessions(days),
+                               "min_balls": range_history.MIN_BALLS, "demo": RANGE.demo})
         if path == "/floor/config":
             return self._json(floor_config())
         if path in FLOOR_PLAY:

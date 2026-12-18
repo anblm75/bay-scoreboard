@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Practice history</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<!-- Practice history: every range session's summary by club (/range/history/sessions), kept by
+     range_history.py as you hit. The gapping chart, one club's trend over the sessions, and the
+     sessions themselves, each with its note and ★ favorite swings.
+       /range/history        phone, iPad, desktop
+       /range/history?tv     the TV (the iPad's Range tab puts it there): no buttons, the club
+                             chosen on the iPad, else the one being hit
+       /range/history?embed  inside the iPad remote's Range tab -->
+<style>
+@font-face { font-family: 'Lexend'; font-weight: 100 900; font-display: swap; src: url(/fonts/lexend.woff2) format('woff2'); }
+* { box-sizing: border-box; }
+:root {
+  --bg: #123a2b; --surface: #19493a; --text: #f7faf6; --text2: #d3e4da; --text3: #a3c2b2;
+  --paper: #ffffff; --paper2: #f1f6f2; --line: #dfe9e2; --ink: #163a2c; --ink2: #4d6b5d; --ink3: #86a093;
+  --sun: #f5c95c; --gold: #b9860b; --red: #d0342c; --green: #1f7a52; --blue: #2563eb; --radius: 14px;
+  --sans: 'Lexend', 'Segoe UI', system-ui, sans-serif;
+}
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-tap-highlight-color: transparent; font-size: 16px; }
+button, input, textarea { font: inherit; }
+button { cursor: pointer; }
+a { color: inherit; }
+
+.top { display: flex; align-items: center; gap: 12px; padding: 12px 18px; background: #0f3225; flex-wrap: wrap;
+       box-shadow: 0 4px 18px rgba(0,0,0,.25); position: sticky; top: 0; z-index: 5; }
+.top h1 { font-size: 22px; margin: 0; font-weight: 700; }
+.top .sub { color: var(--text3); font-size: 14px; }
+.spacer { flex: 1; }
+.btn { border: none; border-radius: 10px; padding: 9px 14px; font-size: 15px; font-weight: 600;
+       background: rgba(255,255,255,.10); color: var(--text); text-decoration: none; }
+.btn:hover { background: rgba(255,255,255,.17); }
+.seg { display: inline-flex; background: rgba(255,255,255,.08); border-radius: 12px; padding: 3px; }
+.seg .btn { background: none; padding: 7px 14px; }
+.seg .btn.on { background: var(--paper); color: var(--ink); }
+
+.page { padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.full { grid-column: 1 / -1; }
+.board { background: var(--paper); color: var(--ink); border-radius: var(--radius); padding: 16px 18px; min-width: 0; }
+.board h2 { margin: 0 0 10px; font-size: 16px; font-weight: 600; color: var(--ink2); display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.board h2 b { color: var(--ink); }
+.empty { color: var(--ink2); font-size: 15px; padding: 6px 0; }
+.hint { color: var(--ink3); font-size: 12px; margin-top: 8px; }
+
+/* gapping chart */
+.gap { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) 4.5em; align-items: center; gap: 6px 12px; }
+.gap .c { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.gap .c small { display: block; font-weight: 400; font-size: 12px; color: var(--ink2); }
+.gap .bar { position: relative; height: 30px; background: var(--paper2); border-radius: 8px; cursor: pointer; }
+.gap .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 8px; background: #cfe6d8; }
+.gap .scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink3); }
+.gap .tot { position: absolute; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: var(--ink3); }
+.gap .sd { position: absolute; top: 9px; bottom: 9px; background: rgba(22,58,44,.35); border-radius: 3px; }
+.gap .avg { position: absolute; top: 2px; bottom: 2px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--ink); }
+.gap .num { position: absolute; left: 0; top: 50%; transform: translateY(-50%); font-weight: 700; font-size: 15px; padding-left: 10px; white-space: nowrap; }
+.gap .num small { font-weight: 400; color: var(--ink2); font-size: 12px; margin-left: 4px; }
+.gap .g { text-align: right; font-size: 13px; color: var(--ink2); white-space: nowrap; }
+.gap .g.warn { color: var(--red); font-weight: 600; }
+.gap .on .bar { box-shadow: 0 0 0 2px var(--green); }
+.gap .row { display: contents; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--ink2); margin-top: 10px; }
+.legend i { display: inline-block; width: 14px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+
+/* one club */
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.chip { border: 1px solid var(--line); background: var(--paper2); color: var(--ink); border-radius: 999px; padding: 6px 12px; font-size: 14px; font-weight: 600; }
+.chip.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 8px; margin: 4px 0 12px; }
+.tiles .l { font-size: 12px; color: var(--ink2); }
+.tiles .v { font-size: 22px; font-weight: 700; }
+.tiles .v small { font-size: 12px; font-weight: 500; color: var(--ink2); margin-left: 2px; }
+.tiles .v .up { color: var(--green); font-size: 12px; font-weight: 600; margin-left: 4px; }
+.tiles .v .down { color: var(--red); font-size: 12px; font-weight: 600; margin-left: 4px; }
+canvas { width: 100%; display: block; }
+#trend { height: 220px; }
+.shapes { display: flex; height: 26px; border-radius: 8px; overflow: hidden; margin-top: 6px; font-size: 12px; font-weight: 600; }
+.shapes div { display: flex; align-items: center; justify-content: center; color: #fff; white-space: nowrap; overflow: hidden; }
+
+/* sessions */
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { font-size: 12px; font-weight: 500; color: var(--ink2); text-align: right; padding: 6px 8px; white-space: nowrap; }
+td { font-size: 15px; font-weight: 600; text-align: right; padding: 9px 8px; border-top: 1px solid var(--line); white-space: nowrap; }
+th.l, td.l { text-align: left; }
+td.note { font-weight: 400; color: var(--ink2); white-space: normal; max-width: 22em; }
+td small { color: var(--ink2); font-weight: 400; font-size: 12px; }
+tbody tr.click { cursor: pointer; }
+tbody tr.click:hover td { background: #f3f9f5; }
+td.clubs span { display: inline-block; margin-right: 12px; white-space: nowrap; }
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+/* one session */
+.sheet { position: fixed; inset: 0; background: rgba(5,20,14,.6); z-index: 10; display: none; align-items: flex-start; justify-content: center; overflow: auto; padding: 4vh 12px; }
+.sheet.open { display: flex; }
+.sheet .board { width: min(1100px, 100%); }
+.sheet textarea { width: 100%; min-height: 56px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; resize: vertical; color: var(--ink); }
+.row-btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.pbtn { border: none; border-radius: 10px; padding: 8px 14px; font-weight: 600; background: var(--paper2); color: var(--ink); text-decoration: none; }
+.pbtn.go { background: var(--green); color: #fff; }
+.pbtn.bad { background: #fbe9e7; color: var(--red); }
+.favs { display: flex; gap: 8px; flex-wrap: wrap; }
+.fav { display: flex; gap: 8px; align-items: center; background: var(--paper2); border-radius: 10px; padding: 6px 10px 6px 6px; text-decoration: none; color: var(--ink); font-size: 13px; }
+.fav img { width: 64px; height: 40px; object-fit: cover; border-radius: 6px; background: #000; }
+.msg { color: var(--text3); font-size: 13px; }
+
+@media (max-width: 900px), (orientation: portrait) {
+  .page { grid-template-columns: 1fr; padding: 10px; gap: 10px; }
+  .tiles { grid-template-columns: repeat(3, 1fr); }
+  .gap { grid-template-columns: 5.8em minmax(0, 1fr) 3.6em; }
+  .top { padding: 10px 12px; }
+  .gap .num small { display: none; }
+  #sessions td { padding: 8px 4px; font-size: 14px; }
+  #sessions td:first-child { white-space: normal; }
+  #sessions td:first-child small { display: block; }
+  #sessions .sessions-tv-hide { display: none; }
+}
+
+/* the TV: bigger, no buttons, a fixed screen (it scales with the TV's width) */
+body.tv { font-size: clamp(14px, 1.15vw, 26px); height: 100vh; overflow: hidden; }
+body.tv .top { display: none; }
+body.tv .page { height: 100vh; grid-template-columns: 1.05fr 1fr; grid-template-rows: auto minmax(0, 1fr); padding: 1.4vw; gap: 1.4vw; }
+body.tv .board { padding: 1em 1.2em; }
+body.tv .board h2 { font-size: 1.05em; }
+body.tv #gapping { grid-column: 1; grid-row: 1; }
+body.tv #club { grid-column: 2; grid-row: 1 / 3; }
+body.tv #sessions-board { grid-column: 1; grid-row: 2; overflow: hidden; }
+body.tv .gap { grid-template-columns: 7em minmax(0, 1fr) 4.5em; gap: .5em .8em; font-size: 1.05em; }
+body.tv .gap .bar { height: 2.1em; }
+body.tv .gap .num { font-size: 1.05em; }
+body.tv .tiles .v { font-size: 1.6em; }
+body.tv .tiles .l { font-size: .8em; }
+body.tv #trend { height: 19vw; }
+body.tv .chips, body.tv .hint, body.tv .sessions-tv-hide { display: none; }
+body.tv td { font-size: 1em; padding: .4em .5em; }
+body.tv td.clubs { font-size: .85em; }
+body.tv th { font-size: .75em; }
+body.embed .top .nav { display: none; }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Practice history</h1>
+  <span class="sub" id="sub"></span>
+  <span class="msg" id="msg"></span>
+  <div class="spacer"></div>
+  <div class="seg" id="period">
+    <button class="btn" data-d="30">30 days</button>
+    <button class="btn" data-d="90">90 days</button>
+    <button class="btn" data-d="0">All</button>
+  </div>
+  <a class="btn nav" href="/range?stay">Range</a>
+  <a class="btn nav" href="/scoreboard?stay">Scoreboard</a>
+</div>
+
+<div class="page">
+  <div class="board" id="gapping">
+    <h2><span>Gapping chart · carry by club</span><b id="gap-sub"></b></h2>
+    <div class="gap" id="gap"></div>
+    <div class="legend"><span><i style="background:var(--ink)"></i>Average carry</span>
+      <span><i style="background:rgba(22,58,44,.35)"></i>Typical spread (±)</span>
+      <span><i style="background:var(--ink3);width:4px"></i>Total with roll</span>
+      <span class="sessions-tv-hide">Right column: the gap to the next club</span></div>
+  </div>
+
+  <div class="board" id="club">
+    <h2><span id="club-title">One club</span><b id="club-sub"></b></h2>
+    <div class="chips" id="chips"></div>
+    <div id="club-body"></div>
+  </div>
+
+  <div class="board full" id="sessions-board">
+    <h2><span>Sessions</span><b id="sess-sub"></b></h2>
+    <div class="scroll"><table id="sessions"></table></div>
+    <div class="hint">Tap a session for every club's numbers, its note and its ★ favorite swings. A session is saved as you hit (at least 3 balls).</div>
+  </div>
+</div>
+
+<div class="sheet" id="sheet" onclick="if (event.target === this) closeSession()"><div class="board" id="detail"></div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const P = new URLSearchParams(location.search);
+const TV = P.has('tv'), EMBED = P.has('embed');
+document.body.classList.toggle('tv', TV);
+document.body.classList.toggle('embed', EMBED);
+
+let days = Number(localStorage.getItem('historyDays') ?? 90);
+let sessions = [], current = null, clubPick = null, view = {}, hittingClub = null, SC = null, openId = null;
+
+const yd = v => v == null ? '–' : `${Math.round(v)}`;
+const side = v => v == null ? '–' : Math.round(v) === 0 ? '0' : `${Math.abs(Math.round(v))} ${v < 0 ? 'L' : 'R'}`;
+const deg = v => v == null ? '–' : Math.abs(v) < 0.05 ? '0.0°' : `${Math.abs(v).toFixed(1)}° ${v < 0 ? 'L' : 'R'}`;
+const sdeg = v => v == null ? '–' : `${v > 0 ? '+' : ''}${v.toFixed(1)}°`;
+const num = (v, d = 0) => v == null ? '–' : Number(v).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
+const day = t => new Date(t * 1000).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+const time = t => new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const SHAPES = [['hook', 'Hook', '#7c3aed'], ['draw', 'Draw', '#2563eb'], ['straight', 'Straight', '#1f7a52'],
+                ['fade', 'Fade', '#d97706'], ['slice', 'Slice', '#d0342c']];
+
+// ── many sessions of one club into one: balls add up, averages weighted by balls ──
+function combine(rows) {
+  const n = rows.reduce((a, r) => a + r.n, 0);
+  const w = k => {
+    let s = 0, c = 0;
+    for (const r of rows) if (r[k] != null) { s += r[k] * r.n; c += r.n; }
+    return c ? s / c : null;
+  };
+  const tw = (() => { let s = 0, c = 0; for (const r of rows) if (r.tempo != null) { s += r.tempo * r.tempo_n; c += r.tempo_n; } return c ? s / c : null; })();
+  const shapes = {};
+  for (const r of rows) for (const [k, v] of Object.entries(r.shapes || {})) shapes[k] = (shapes[k] || 0) + v;
+  const out = { n, sessions: rows.length, shapes, tempo: tw, club_index: rows[0]?.club_index, favorites: rows.flatMap(r => r.favorites || []) };
+  for (const k of ['carry', 'carry_sd', 'total', 'roll', 'offline', 'offline_sd', 'on_line_pct', 'ball_mph', 'club_mph', 'smash',
+                   'launch_deg', 'spin_rpm', 'apex_ft', 'dir_deg', 'axis_deg', 'path_deg', 'face_deg']) out[k] = w(k);
+  return out;
+}
+function byClub(list) {
+  const m = new Map();
+  for (const s of list) for (const c of s.clubs) {
+    if (!m.has(c.club)) m.set(c.club, []);
+    m.get(c.club).push({ ...c, at: s.started_at, sid: s.id });
+  }
+  return [...m].map(([club, rows]) => ({ club, rows, ...combine(rows) }))
+    .sort((a, b) => (a.club_index ?? 99) - (b.club_index ?? 99) || a.club.localeCompare(b.club));
+}
+
+// ── the gapping chart ──
+function renderGapping(clubs) {
+  const balls = clubs.reduce((a, c) => a + c.n, 0);
+  $('gap-sub').textContent = clubs.length ? `${balls} balls · ${days ? `last ${days} days` : 'all time'}` : '';
+  if (!clubs.length) { $('gap').innerHTML = '<div class="empty" style="grid-column:1/-1">No range sessions saved yet. Hit some balls in Range mode: each session is saved as you go.</div>'; return; }
+  const withCarry = clubs.filter(c => c.carry != null);
+  // the scale starts a little short of the shortest club, so the gaps between clubs show
+  const max = Math.max(50, ...withCarry.map(c => Math.max(c.total ?? 0, c.carry + (c.carry_sd ?? 0)))) + 8;
+  const min = Math.max(0, Math.floor((Math.min(...withCarry.map(c => c.carry - (c.carry_sd ?? 0)), max) - 50) / 10) * 10);
+  const pct = v => `${Math.max(0, Math.min(100, (v - min) / (max - min) * 100))}%`;
+  const sel = selectedClub(clubs);
+  $('gap').innerHTML = withCarry.map((c, i) => {
+    const next = withCarry[i + 1];
+    const gap = next ? c.carry - next.carry : null;
+    const warn = gap != null && (gap < 7 || gap > 25);
+    const sd = c.carry_sd ?? 0;
+    return `<div class="row ${c.club === sel ? 'on' : ''}" onclick='pickClub(${JSON.stringify(c.club)})'>
+      <div class="c">${esc(c.club)}<small>${c.n} balls</small></div>
+      <div class="bar">
+        <div class="fill" style="width:${pct(c.carry)}"></div>
+        ${c.total != null ? `<div class="tot" style="left:${pct(c.total)}"></div>` : ''}
+        <div class="sd" style="left:${pct(c.carry - sd)};width:calc(${pct(c.carry + sd)} - ${pct(c.carry - sd)})"></div>
+        <div class="avg" style="left:${pct(c.carry)}"></div>
+        <div class="num">${yd(c.carry)}<small>${c.carry_sd != null ? `±${Math.round(c.carry_sd)} · ` : ''}${yd(c.total)} total</small></div>
+      </div>
+      <div class="g ${warn ? 'warn' : ''}" title="${warn ? 'An unusually small or big gap' : ''}">${gap != null ? `${Math.round(gap)} yd` : ''}</div></div>`;
+  }).join('') + `<div></div><div class="scale"><span>${min} yd</span><span>${Math.round((min + max) / 2)}</span><span>${Math.round(max)}</span></div><div></div>`;
+}
+
+// ── one club ──
+function selectedClub(clubs) {
+  const names = clubs.map(c => c.club);
+  for (const c of [clubPick, TV ? view.club : null, hittingClub, names[0]]) if (c && names.includes(c)) return c;
+  return null;
+}
+function renderClub(clubs) {
+  const name = selectedClub(clubs);
+  const c = clubs.find(x => x.club === name);
+  $('chips').innerHTML = clubs.map(x => `<button class="chip ${x.club === name ? 'on' : ''}" onclick='pickClub(${JSON.stringify(x.club)})'>${esc(x.club)}</button>`).join('');
+  $('club-title').textContent = c ? c.club : 'One club';
+  if (!c) { $('club-sub').textContent = ''; $('club-body').innerHTML = '<div class="empty">Each club\'s numbers and how they change over your sessions show here.</div>'; return; }
+  $('club-sub').textContent = `${c.n} balls · ${c.sessions} ${c.sessions === 1 ? 'session' : 'sessions'}`;
+  // the newest session against the ones before it
+  const rows = c.rows.slice().sort((a, b) => a.at - b.at);
+  const last = rows[rows.length - 1], before = rows.length > 1 ? combine(rows.slice(0, -1)) : null;
+  const delta = (k, better, d = 0) => {
+    if (!before || last[k] == null || before[k] == null) return '';
+    const x = last[k] - before[k];
+    if (Math.abs(x) < (d ? 0.01 : 0.5)) return '';
+    const good = better === 'up' ? x > 0 : better === 'down' ? x < 0 : null;
+    return `<span class="${good == null ? '' : good ? 'up' : 'down'}" title="Last session against the ones before">${x > 0 ? '▲' : '▼'}${num(Math.abs(x), d)}</span>`;
+  };
+  const tile = (l, v, extra = '') => `<div><div class="l">${l}</div><div class="v">${v}${extra}</div></div>`;
+  const shapeTotal = Object.values(c.shapes).reduce((a, b) => a + b, 0);
+  $('club-body').innerHTML = `
+    <div class="tiles">
+      ${tile('Carry', `${yd(c.carry)}<small>yd</small>`, delta('carry', 'up'))}
+      ${tile('Spread', `±${yd(c.carry_sd)}<small>yd</small>`, delta('carry_sd', 'down'))}
+      ${tile('Total', `${yd(c.total)}<small>yd</small>`)}
+      ${tile('On line (±10 yd)', `${yd(c.on_line_pct)}<small>%</small>`, delta('on_line_pct', 'up'))}
+      ${tile('Offline', side(c.offline))}
+      ${tile('Ball speed', `${yd(c.ball_mph)}<small>mph</small>`, delta('ball_mph', 'up'))}
+      ${tile('Club speed', `${yd(c.club_mph)}<small>mph</small>`)}
+      ${tile('Smash', num(c.smash, 2), delta('smash', 'up', 2))}
+      ${tile('Launch', `${num(c.launch_deg, 1)}°`)}
+      ${tile('Spin', `${num(c.spin_rpm)}<small>rpm</small>`)}
+      ${tile('Height', `${yd(c.apex_ft)}<small>ft</small>`)}
+      ${tile('Tempo', c.tempo != null ? `${num(c.tempo, 1)}<small>: 1</small>` : '–')}
+      ${tile('Start line', deg(c.dir_deg))}
+      ${tile('Spin axis', deg(c.axis_deg))}
+      ${tile('Club path', sdeg(c.path_deg))}
+      ${tile('Face', sdeg(c.face_deg))}
+    </div>
+    ${shapeTotal ? `<div class="l" style="font-size:12px;color:var(--ink2)">Shot shape</div><div class="shapes">${SHAPES.filter(([k]) => c.shapes[k]).map(([k, l, col]) =>
+      `<div style="flex:${c.shapes[k]};background:${col}" title="${l}: ${c.shapes[k]}">${c.shapes[k] / shapeTotal > .12 ? `${l} ${Math.round(c.shapes[k] / shapeTotal * 100)}%` : ''}</div>`).join('')}</div>` : ''}
+    <div class="l" style="font-size:12px;color:var(--ink2);margin-top:14px">Carry by session <span style="color:var(--ink3)">(the band is the spread; green dots: share on line)</span></div>
+    <canvas id="trend"></canvas>`;
+  drawTrend(rows);
+}
+
+// Carry by session: a dot per session, the spread as a band, and the share on line along the bottom.
+function drawTrend(rows) {
+  const cv = $('trend');
+  if (!cv) return;
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr);
+  const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const w = r.width, h = r.height, fs = Math.max(11, Math.min(15, h * 0.065));
+  g.font = `400 ${fs}px Lexend, sans-serif`; g.textBaseline = 'middle';
+  const pts = rows.filter(x => x.carry != null);
+  if (!pts.length) { g.fillStyle = '#86a093'; g.textAlign = 'center'; g.fillText('No carry numbers yet', w / 2, h / 2); return; }
+  const lo = Math.floor((Math.min(...pts.map(p => p.carry - (p.carry_sd ?? 0))) - 5) / 5) * 5;
+  const hi = Math.ceil((Math.max(...pts.map(p => p.carry + (p.carry_sd ?? 0))) + 5) / 5) * 5;
+  const L = fs * 3, R = 10, T = 8, B = fs * 2.6;
+  const X = i => pts.length === 1 ? (L + w - R) / 2 : L + i / (pts.length - 1) * (w - L - R);
+  const Y = v => T + (hi - v) / (hi - lo) * (h - T - B);
+  const step = (hi - lo) > 60 ? 20 : (hi - lo) > 25 ? 10 : 5;
+  g.strokeStyle = '#dfe9e2'; g.fillStyle = '#86a093'; g.textAlign = 'left'; g.lineWidth = 1;
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(w - R, Y(v)); g.stroke(); g.fillText(v, 2, Y(v)); }
+  // the spread band
+  g.fillStyle = 'rgba(31,122,82,.13)'; g.beginPath();
+  pts.forEach((p, i) => g.lineTo(X(i), Y(p.carry + (p.carry_sd ?? 0))));
+  for (let i = pts.length - 1; i >= 0; i--) g.lineTo(X(i), Y(pts[i].carry - (pts[i].carry_sd ?? 0)));
+  g.closePath(); g.fill();
+  g.strokeStyle = '#163a2c'; g.lineWidth = 2.5; g.beginPath(); pts.forEach((p, i) => g.lineTo(X(i), Y(p.carry))); g.stroke();
+  pts.forEach((p, i) => {
+    const newest = i === pts.length - 1;
+    g.beginPath(); g.arc(X(i), Y(p.carry), newest ? 6 : 4.5, 0, Math.PI * 2);
+    g.fillStyle = newest ? '#f5c95c' : '#163a2c'; g.fill();
+    if (newest) { g.strokeStyle = '#8a6a08'; g.lineWidth = 2; g.stroke(); }
+  });
+  // dates and the share on line
+  g.textAlign = 'center';
+  const every = Math.max(1, Math.ceil(pts.length / Math.max(1, Math.floor((w - L) / (fs * 5.5)))));
+  pts.forEach((p, i) => {
+    if (p.on_line_pct != null) {
+      g.fillStyle = `rgba(31,122,82,${0.25 + 0.75 * p.on_line_pct / 100})`;
+      g.beginPath(); g.arc(X(i), h - B + fs * 0.75, fs * 0.38, 0, Math.PI * 2); g.fill();
+    }
+    if (i % every === 0 || i === pts.length - 1) {
+      g.fillStyle = '#4d6b5d';
+      g.fillText(new Date(p.at * 1000).toLocaleDateString([], { month: 'numeric', day: 'numeric' }), X(i), h - fs * 0.6);
+    }
+  });
+}
+
+// ── the sessions ──
+function renderSessions() {
+  const list = TV ? sessions.slice(0, 6) : sessions;
+  $('sess-sub').textContent = sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}` : '';
+  $('sessions').innerHTML = !list.length ? '<tr><td class="l"><div class="empty">None yet.</div></td></tr>' : `
+    <thead><tr><th class="l">Day</th><th>Balls</th><th class="l">Clubs (carry)</th><th class="sessions-tv-hide">On line</th><th class="l">Note</th></tr></thead>
+    <tbody>${list.map(s => {
+      const all = combine(s.clubs);
+      const favs = s.clubs.reduce((a, c) => a + (c.favorites?.length || 0), 0);
+      return `<tr class="click" onclick="openSession(${s.id})">
+        <td class="l">${day(s.started_at)} <small>${time(s.started_at)}${s.key === current ? ' · now' : ''}</small></td>
+        <td>${s.balls}</td>
+        <td class="l note clubs">${s.clubs.map(c => `<span>${esc(c.club)} <small>${yd(c.carry)}</small></span>`).join('')}</td>
+        <td class="sessions-tv-hide">${all.on_line_pct != null ? Math.round(all.on_line_pct) + '%' : '–'}</td>
+        <td class="l note">${favs ? `★${favs} ` : ''}${esc(s.note)}</td></tr>`;
+    }).join('')}</tbody>`;
+}
+
+function openSession(id) {
+  if (TV) return;
+  const s = sessions.find(x => x.id === id);
+  if (!s) return;
+  openId = id;
+  const favs = s.clubs.flatMap(c => (c.favorites || []).map(f => ({ ...f, club: c.club })));
+  const shapeTxt = c => SHAPES.filter(([k]) => c.shapes?.[k]).map(([k, l]) => `${l} ${c.shapes[k]}`).join(', ') || '–';
+  $('detail').innerHTML = `
+    <h2><span>${day(s.started_at)} · ${time(s.started_at)}–${time(s.ended_at)}</span><b>${s.balls} balls</b></h2>
+    <div class="scroll"><table>
+      <thead><tr><th class="l">Club</th><th>Balls</th><th>Carry</th><th>Total</th><th>Offline</th><th>On line</th><th>L – R</th>
+        <th>Ball</th><th>Club</th><th>Smash</th><th>Launch</th><th>Spin</th><th>Height</th><th>Path</th><th>Face</th><th>Tempo</th><th class="l">Shape</th></tr></thead>
+      <tbody>${s.clubs.map(c => `<tr>
+        <td class="l">${esc(c.club)}</td><td>${c.n}</td>
+        <td>${yd(c.carry)}${c.carry_sd != null ? ` <small>±${Math.round(c.carry_sd)}</small>` : ''}</td><td>${yd(c.total)}</td>
+        <td>${side(c.offline)}</td><td>${c.on_line_pct != null ? c.on_line_pct + '%' : '–'}</td>
+        <td>${c.left != null ? `${side(c.left)} – ${side(c.right)}` : '–'}</td>
+        <td>${yd(c.ball_mph)}</td><td>${yd(c.club_mph)}</td><td>${num(c.smash, 2)}</td><td>${c.launch_deg != null ? num(c.launch_deg, 1) + '°' : '–'}</td>
+        <td>${num(c.spin_rpm)}</td><td>${yd(c.apex_ft)} <small>ft</small></td><td>${sdeg(c.path_deg)}</td><td>${sdeg(c.face_deg)}</td>
+        <td>${c.tempo != null ? num(c.tempo, 1) + ' : 1' : '–'}</td><td class="l"><small>${shapeTxt(c)}</small></td></tr>`).join('')}</tbody>
+    </table></div>
+    <h2 style="margin-top:16px"><span>Note</span></h2>
+    <textarea id="note" maxlength="500" placeholder="What you worked on, e.g. worked on takeaway">${esc(s.note)}</textarea>
+    ${favs.length ? `<h2 style="margin-top:16px"><span>★ Favorite swings</span></h2><div class="favs">${favs.map(f =>
+      `<a class="fav" href="/replay?clip=${encodeURIComponent(f.clip)}" target="_blank" rel="noopener">
+        ${SC ? `<img src="${SC}/clips/${encodeURIComponent(f.clip)}/poster.jpg" alt="" onerror="this.style.visibility='hidden'">` : ''}
+        <span>${esc(f.club)}${f.carry_yd != null ? ` · ${Math.round(f.carry_yd)} yd` : ''}${f.at ? ` · ${time(f.at)}` : ''}</span></a>`).join('')}</div>` : ''}
+    <div class="row-btns">
+      <button class="pbtn go" onclick="saveNote()">Save note</button>
+      <button class="pbtn" onclick="closeSession()">Close</button>
+      <div class="spacer"></div>
+      <button class="pbtn bad" onclick="deleteSession()">Delete session</button>
+    </div>`;
+  $('sheet').classList.add('open');
+}
+function closeSession() { $('sheet').classList.remove('open'); openId = null; }
+async function post(id, body) {
+  const r = await fetch(`/range/history/sessions/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(r.status);
+}
+async function saveNote() {
+  try { await post(openId, { note: $('note').value }); closeSession(); load(); }
+  catch { $('msg').textContent = 'The note was not saved'; }
+}
+async function deleteSession() {
+  if (!window.confirm('Delete this session from the history? (The shots stay in GSPro.)')) return;
+  try { await post(openId, { delete: true }); closeSession(); load(); } catch { $('msg').textContent = 'Not deleted'; }
+}
+
+function pickClub(c) {
+  clubPick = c; render();
+  // inside the iPad's Range tab: the TV's history shows the club tapped here
+  if (EMBED && window.parent !== window) window.parent.postMessage({ type: 'range-club', club: c }, '*');
+}
+function render() {
+  const clubs = byClub(sessions);
+  renderGapping(clubs);
+  renderClub(clubs);
+  renderSessions();
+  document.querySelectorAll('#period .btn').forEach(b => b.classList.toggle('on', Number(b.dataset.d) === days));
+  $('sub').textContent = sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}` : '';
+}
+
+async function load() {
+  try {
+    const d = await fetch(`/range/history/sessions?days=${days}`, { cache: 'no-store' }).then(r => r.json());
+    sessions = d.sessions || [];
+    $('msg').textContent = d.demo ? 'Demo sessions' : '';
+  } catch { $('msg').textContent = 'Waiting for the scoreboard server'; }
+  if (openId == null) render();
+}
+// the club being hit now, and (on the TV) the club and period the iPad chose
+async function follow() {
+  try {
+    const [shots, v] = await Promise.all([fetch('/range/shots', { cache: 'no-store' }).then(r => r.json()),
+                                          TV ? fetch('/range/view', { cache: 'no-store' }).then(r => r.json()) : null]);
+    const live = (shots.shots || []).filter(s => !s.mouse);
+    const club = live[live.length - 1]?.club ?? null;
+    const changed = club !== hittingClub || shots.history_key !== current || (v && JSON.stringify(v) !== JSON.stringify(view));
+    hittingClub = club; current = shots.history_key; if (v) view = v;
+    if (changed && openId == null) render();
+  } catch { /* keep what is shown */ }
+}
+
+document.querySelectorAll('#period .btn').forEach(b => b.onclick = () => {
+  days = Number(b.dataset.d); localStorage.setItem('historyDays', days); load();
+});
+fetch('/config', { cache: 'no-store' }).then(r => r.json()).then(cfg => {
+  if (cfg.ports?.swingcam) SC = `${location.protocol}//${location.hostname}:${cfg.ports.swingcam}`;
+}).catch(() => {});
+if (TV) days = 90;
+load(); follow();
+setInterval(load, TV ? 20000 : 30000);
+setInterval(follow, 2000);
+addEventListener('resize', () => { if (openId == null) render(); });
+</script>
+</body>
+</html>
