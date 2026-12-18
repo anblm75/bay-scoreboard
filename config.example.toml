@@ -50,6 +50,21 @@ foot_color = "#facc15"
 target_line = true        # the dashed target line through the ball, and the ring the ball sits in
 recent = 12               # shots drawn on the floor's dispersion picture
 
+[range.swing]
+# Swing lines: after each range shot, the club path and the club face drawn through the ball on the
+# floor, with the numbers beside them ("2.1° in-to-out", "1.0° closed"). Switched on and off on the
+# iPad's FLOOR tab. The path is the launch monitor's own (club data and club stickers needed); the
+# face is measured if the launch monitor sends it, otherwise estimated from the ball's start
+# direction and the path, and marked "est.".
+# The lines stay until the next ball is set down: the launch monitor's "ball detected" heartbeat,
+# read from the end of bay-capture's packet archive ([paths] wire_pcap in bay-capture's config).
+pcap = "../bay-capture/mcp/wire_capture.pcapng"
+clear_after = 20          # if that signal never shows up: seconds after the shot (0 = until the next shot)
+angle_scale = 3           # the lines are drawn this many times steeper than the real angles, to be seen
+length = 300              # canvas px of each line either side of the ball
+path_color = "#38bdf8"
+face_color = "#f472b6"
+
 [range.tv]
 speed = 0.25              # the swing replay's slow motion
 idle = "replay"           # between swings: "replay" loops the newest swing, "live" shows the camera

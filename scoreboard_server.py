@@ -17,7 +17,9 @@ the page where each is.
     /range                                         the range session like the Scoreboard: the camera and every shot's numbers
     /range/tv                                      the TV in Range mode: the swing camera and the stats
     /mode      GET the mode (play / range); POST {"mode": ...} changes it (the iPad, the pages)
-    /range/shots   the range session's shots (GSPro's range, read from bay-capture's database)
+    /range/shots   the range session's shots (GSPro's range, read from bay-capture's database), and
+                   `swing`: the newest shot's club path and face for the floor's swing lines
+    POST /range/swing-lines {"on": true | false}   the swing lines on the range floor (the iPad)
     POST /range/session {"action": "new" | "all"}   start the stats again, or show every shot
     /range/history                                 practice history: gapping chart, trends by club, past
                                                    sessions (TV, iPad, phone; ?tv for the TV, set from the iPad)
@@ -81,7 +83,8 @@ def client_config() -> dict:
                       "ops": cfg.get("ops.port"), "tv": cfg.get("tv.port"), "floor": cfg.get("floor.port"),
                       "swingcam": cfg.get("swingcam.port", 7487)},
             "league": {"embed_url": cfg.get("league.embed_url", "")},
-            "range": {"floor": cfg.get("range.floor", {}), "tv": cfg.get("range.tv", {})},
+            "range": {"floor": cfg.get("range.floor", {}), "tv": cfg.get("range.tv", {}),
+                      "swing": {k: v for k, v in cfg.get("range.swing", {}).items() if k != "pcap"}},
             "replay": {"speed": cfg.get("replay.speed", 0.25), "show_on_tv": cfg.get("replay.show_on_tv", True),
                        "tv_seconds": cfg.get("replay.tv_seconds", 30),
                        "tv_corner": cfg.get("replay.tv_corner", "bottom-right")}}
@@ -102,7 +105,9 @@ def make_range(demo=False):
     rng = range_data.Range(
         _here(cfg.get("range.db")), _here(cfg.get("range.state_file")),
         clubs=cfg.get("range.clubs", {}), api_port=cfg.get("api.port"),
-        api_token=cfg.get("swingcam.api_token", ""), demo=demo, history=history)
+        api_token=cfg.get("swingcam.api_token", ""), demo=demo, history=history,
+        pcap_path=_here(cfg.get("range.swing.pcap")) if cfg.get("range.swing.pcap", "") else None,
+        clear_after=cfg.get("range.swing.clear_after", 20))
     if demo:
         range_history.seed_demo(history, rng.club_name)
     return rng
@@ -182,6 +187,11 @@ class Handler(webguard.Guard, BaseHTTPRequestHandler):
         if path == "/mode":
             try:
                 return self._json(RANGE.set_mode(body.get("mode")))
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+        if path == "/range/swing-lines":
+            try:
+                return self._json(RANGE.set_swing_lines(body.get("on")))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
         if path == "/range/view":
@@ -283,4 +293,5 @@ if __name__ == "__main__":
     a = ap.parse_args()
     if a.demo_range:
         RANGE = make_range(demo=True)
+    RANGE.start()
     serve(a.port)
