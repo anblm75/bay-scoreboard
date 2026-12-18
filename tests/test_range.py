@@ -203,6 +203,15 @@ class Http(unittest.TestCase):
             self.call("/mode", {"mode": "range"}, origin="http://127.0.0.1:9999")
         self.assertEqual(e.exception.code, 403)
 
+    def test_the_ipad_switches_the_swing_lines(self):
+        out = json.loads(self.call("/range/swing-lines", {"on": False}, origin="http://127.0.0.1:7484").read())
+        self.assertEqual(out, {"swing_lines": False})
+        self.assertFalse(json.loads(self.call("/mode").read())["swing_lines"])
+        self.assertIn("swing", json.loads(self.call("/range/shots").read()))
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/range/swing-lines", {"on": "no"})
+        self.call("/range/swing-lines", {"on": True})
+
     def test_bad_mode(self):
         with self.assertRaises(urllib.error.HTTPError) as e:
             self.call("/mode", {"mode": "golf"})
