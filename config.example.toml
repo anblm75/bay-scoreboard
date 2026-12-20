@@ -98,7 +98,8 @@ keep_practice = true     # keep swings no GSPro shot claimed (labelled "Practice
 pre_seconds = 2.0        # how much of the swing before impact (takeaway and backswing)
 post_seconds = 1.5       # and after it (the follow-through)
 buffer_seconds = 20      # memory held: GSPro announces a shot only once the ball has stopped
-keep_clips = 200         # the oldest go after this many
+keep_clips = 5           # the newest swings kept; older ones go, except ☆ favorites, the
+                         # reference and clips saved with the button, which are kept for good
 clips_dir = "local/swingcam"
 max_height = 0           # scale clips down to this height (0 = as the camera sends them)
 # The encoder. With an NVIDIA card: ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]

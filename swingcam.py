@@ -902,8 +902,9 @@ class ClipStore:
 
     def prune(self):
         with self.lock:
+            # kept for good: the reference, favorites (☆) and clips saved by hand (the button)
             old = sorted((m for m in self.clips.values() if m.get("created_at") and not m.get("reference")
-                          and not m.get("favorite")),
+                          and not m.get("favorite") and m.get("trigger") != "manual"),
                          key=lambda m: m["created_at"], reverse=True)[self.keep:]
             for m in old:
                 del self.clips[m["id"]]
@@ -941,7 +942,7 @@ DEFAULTS = {
     "ffmpeg": "ffmpeg", "source": "", "camera": "", "video_size": "", "framerate": 120,
     "rotate": 0, "mirror": False, "buffer_seconds": 20, "pre_seconds": 2.0, "post_seconds": 1.5,
     "trigger": "both", "motion_threshold": 4.0, "motion_fps": 120, "keep_practice": True,
-    "keep_clips": 200, "clips_dir": "local/swingcam", "max_height": 0,
+    "keep_clips": 5, "clips_dir": "local/swingcam", "max_height": 0,
     "encode": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"],
     "shot_lag_seconds": 0.5, "match_before": 6.0, "match_after": 2.0, "motion_zone": [],
     "motion_gap": 1,

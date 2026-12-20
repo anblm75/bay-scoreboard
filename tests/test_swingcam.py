@@ -193,6 +193,24 @@ class Matching(unittest.TestCase):
         time.sleep(0.2)
         self.assertIn(first, [c["id"] for c in cam.store.recent()])
 
+    def test_clips_saved_by_hand_are_kept(self):
+        cam, now = self.make(keep_clips=1)
+        cid = cam.capture_now(1.0)
+        self.wait(cam, 1)
+        for k in range(2):
+            cam._swing(now - 3 + k * 0.6, 9)
+        for _ in range(60):
+            if len([c for c in cam.store.recent() if c.get("status") == "ready"]) >= 2 and not cam.jobs:
+                break
+            time.sleep(0.05)
+        time.sleep(0.2)
+        ids = [c["id"] for c in cam.store.recent()]
+        self.assertIn(cid, ids)
+        self.assertEqual(len(ids), 2)       # the hand-saved clip and the newest swing
+
+    def test_five_swings_kept_by_default(self):
+        self.assertEqual(swingcam.DEFAULTS["keep_clips"], 5)
+
     def test_old_clips_go_but_not_the_reference(self):
         cam, now = self.make(keep_clips=2)
         cam._swing(now - 3, 9)

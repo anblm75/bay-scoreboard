@@ -94,7 +94,7 @@ python swingcam_server.py --demo           # a made-up camera and made-up shots,
 ```
 
 Set `[swingcam] camera` (and `video_size`, `framerate`, `rotate`) in config.toml. The clips are
-in `local/swingcam/`, the newest 200 kept. 20 s at 1920x1200 and 120 fps holds about 400 MB of
+in `local/swingcam/`, the newest 5 swings kept (`keep_clips`); ☆ favorites, the reference and clips saved with the button are kept for good. 20 s at 1920x1200 and 120 fps holds about 400 MB of
 memory; lower `buffer_seconds` if that is too much (it must outlast a drive's flight and roll).
 With an NVIDIA card, `encode = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]` takes the
 encoding off the CPU. bay-ops does not start it yet: add it to its `[services.external]`.
