@@ -69,9 +69,11 @@ Where the clips show:
   `motion_threshold`.
 - **Ball hits only** (the iPad's CAMERA tab, on by default): the TV and `/replay` show a swing by
   themselves only once a ball was hit with it (a GSPro shot, in a round or on the range) or it was
-  saved by hand, and play it **once** (Loop on the tab plays it over). Range shots come from the
-  scoreboard's `/range/shots` (bay-api hears only round shots): the camera asks every second in Range
-  mode and gives each new one the swing just before it. After a swing, nothing else counts as one
+  saved by hand, and play it **once** (Loop on the tab plays it over). The moment of each shot comes from
+  GSPro's own log ("Shot Fired!", which bay-capture copies into its database within a fraction of
+  a second, `[range] db`), so the swing is named, and replayed, right after the hit, round or range.
+  When bay-api or the range (`/range/shots`) reports the shot once the ball stops, its club and carry
+  are added to that clip, matched by ball speed. After a swing, nothing else counts as one
   for `swing_cooldown` (3 s), so the follow-through and stepping away are not new swings.
 - **Swing zone** (in Live view): drag a box around the golfer and the club's whole swing, and the
   detector watches only that box. A golfer who fills a small part of the picture barely moves the

@@ -520,6 +520,61 @@ class Range(unittest.TestCase):
         self.assertEqual(swingcam.clean_view({"hits_only": False, "loop": True}), {"hits_only": False, "loop": True})
 
 
+class Fired(unittest.TestCase):
+    ROWS = [(10, ' * ------- Shot Fired! ------- *', '2026-12-20T15:25:08.185364+00:00'),
+            (11, 'LaunchExt Vars: sp 129.77, el 14.13, az 1.19, ts 2899.94, sa -5.62, cy 0, id 4',
+             '2026-12-20T15:25:08.185364+00:00'),
+            (12, 'Physics Settings: Green Firmness 1', '2026-12-20T15:25:08.185364+00:00')]
+
+    def test_shot_fired_lines_become_shots(self):
+        got = []
+        feed = swingcam.ShotFiredFeed("x.sqlite", got.append, lag=0.5)
+        at = swingcam.parse_iso(self.ROWS[0][2])
+        self.assertEqual(feed.step(self.ROWS, now=at + 0.3), 1)
+        self.assertEqual((got[0]["id"], got[0]["ball_speed_mph"], got[0]["vla_deg"], got[0]["fired_log"]),
+                         ("fired-10", 129.8, 14.13, True))
+        self.assertAlmostEqual(got[0]["fired_at"], at - 0.5, places=3)
+        self.assertEqual(feed.last_id, 12)
+
+    def test_a_caught_up_old_log_is_skipped(self):
+        got = []
+        feed = swingcam.ShotFiredFeed("x.sqlite", got.append)
+        at = swingcam.parse_iso(self.ROWS[0][2])
+        self.assertEqual(feed.step(self.ROWS, now=at + 3600), 0)
+
+    def test_the_log_names_the_swing_and_the_range_shot_adds_club_and_carry(self):
+        d = tempfile.mkdtemp()
+        try:
+            cam = swingcam.SwingCam(dict(clips_dir=d))
+            # the real swing (impact 1000.0) and, 12 s later, someone walking off (1012.0)
+            for cid, t in (("real", 1000.0), ("walk", 1012.0)):
+                cam.store.save({"id": cid, "created_at": t, "impact_at": t, "status": "ready",
+                                "trigger": "motion", "shot": None})
+            self.assertEqual(cam.on_shot({"id": "fired-10", "fired_at": 1000.3, "fired_log": True,
+                                          "ball_speed_mph": 129.8}), "real")
+            rs = swingcam.range_shot({"id": "r1", "club": "Driver", "ball_mph": 129.8, "carry_yd": 205.1,
+                                      "seen_at": 1013.0})
+            self.assertEqual(cam.on_shot(rs), "real")
+            shot = cam.store.get("real")["shot"] if hasattr(cam.store, "get") else cam.store.clips["real"]["shot"]
+            self.assertEqual((shot["id"], shot["club"], shot["carry_yd"], shot["fired_at"]),
+                             ("fired-10", "Driver", 205.1, 1000.3))
+            self.assertIsNone(cam.store.clips["walk"].get("shot"))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_a_range_shot_with_the_log_listening_never_guesses(self):
+        d = tempfile.mkdtemp()
+        try:
+            cam = swingcam.SwingCam(dict(clips_dir=d))
+            cam.fired_feed = type("F", (), {"state": "connected"})()
+            cam.store.save({"id": "walk", "created_at": 1.0, "impact_at": 1011.0, "status": "ready",
+                            "trigger": "motion", "shot": None})
+            rs = swingcam.range_shot({"id": "r2", "club": "PW", "ball_mph": 80.0, "seen_at": 1013.0})
+            self.assertIsNone(cam.on_shot(rs))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class Encode(unittest.TestCase):
     def test_a_clip_and_its_poster(self):
         frames = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=120",

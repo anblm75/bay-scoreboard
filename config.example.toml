@@ -94,6 +94,8 @@ motion_zone = []         # [x, y, w, h] fractions of the picture: watch only thi
 motion_gap = 1           # compare each frame with the one this many frames before (at 120 fps, 4 =
                          # 1/30 s): a swing stands out more from the camera's noise. Retune the
                          # trigger (Live view) after changing it.
+gspro_log_db = ""        # bay-capture's database, for the moment of each shot from GSPro's log
+                         # ("Shot Fired!"); "" = [range] db, which is the same file
 keep_practice = true     # keep swings no GSPro shot claimed (labelled "Practice swing")
 pre_seconds = 2.0        # how much of the swing before impact (takeaway and backswing)
 post_seconds = 1.5       # and after it (the follow-through)
