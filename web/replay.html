@@ -296,7 +296,7 @@ const video = $('video');
 let SC = `${location.protocol}//${location.hostname}:7487`;
 let speed = 0.25, clips = [], current = null, version = -1, latestSeen = null, live = false, status = null;
 let compare = false, other = null, tool = null, draft = null, shapes = [], showTempoChip = true;
-let liveKind = 'live', delaySeconds = 3, viewApplied = '', zoning = null, lastCamState = null;
+let liveKind = 'live', autoLive = false, delaySeconds = 3, viewApplied = '', zoning = null, lastCamState = null;
 let skeleton = false, landmarker = null, landmarkerLoading = null, poseBusy = false, lastPoseAt = 0;
 const POSITIONS = [['address', 'Address', 'A'], ['top', 'Top', 'T'], ['impact', 'Impact', 'I'], ['finish', 'Finish', 'F']];
 
@@ -383,6 +383,15 @@ function load(c) {
   video.poster = `${SC}/clips/${c.id}/poster.jpg`;
   video.src = `${SC}/clips/${c.id}/clip.mp4`;
   video.loop = !!status?.view?.loop;     // once by default: watch it, then it stops on the finish
+  // the TV, played once: a moment on the finish, then back to the live camera until the next hit
+  video.onended = () => {
+    if (!TV || video.loop || live) return;
+    const id = current?.id;
+    setTimeout(() => {
+      if (live || current?.id !== id || status?.camera?.state !== 'running') return;
+      autoLive = true; toggleLive('live');
+    }, 2000);
+  };
   video.onloadedmetadata = () => { setSpeed(speed); placeDrawing(); video.play().catch(() => {}); };
 }
 function setSpeed(v) {
@@ -694,6 +703,7 @@ async function poll() {
         }
         if (c) { $('follow').checked = false; latestSeen = newest?.id; load(c); }
       }
+      else if (newest && autoLive && live && newest.id !== latestSeen) { autoLive = false; toggleLive(); showLatest(); viewApplied = ''; }
       else if (newest && (TV || $('follow').checked) && !live && newest.id !== latestSeen) { showLatest(); viewApplied = ''; }
       else if (current && !live) { const c = clips.find(x => x.id === current.id); if (c) load(c); }
       if (newest) latestSeen = newest.id;
@@ -761,7 +771,7 @@ function showLive() {
   $('delay-btns').innerHTML = [2, 3, 5, 8].map(n =>
     `<button class="btn${n === delaySeconds ? ' on' : ''}" onclick="delaySeconds=${n};showLive()">${n} s</button>`).join(' ');
   $('tag').style.display = '';
-  $('tag').innerHTML = delay ? `Delay · ${delaySeconds} s<small>swing, then look up</small>` : 'Live<small>aim the camera; swings still save</small>';
+  $('tag').innerHTML = delay ? `Delay · ${delaySeconds} s<small>swing, then look up</small>` : TV ? 'Live' : 'Live<small>aim the camera; swings still save</small>';
 }
 
 // ── the swing zone: the box the detector watches (Live view) ──
@@ -1105,9 +1115,10 @@ function applyView(v) {
     toggleOverlay(true);
   } else if (compare) { toggleOverlay(false); toggleCompare(); }
   const mode = v.mode || 'replay';
-  if (mode === 'replay' && live) toggleLive(liveKind);
+  if (mode === 'replay' && live && !autoLive) toggleLive(liveKind);
   else if (mode !== 'replay') {
     delaySeconds = v.delay_seconds || 3;
+    autoLive = false;
     if (!live) toggleLive(mode); else { liveKind = mode; showLive(); }
   }
 }
