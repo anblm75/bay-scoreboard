@@ -1054,11 +1054,14 @@ class ClipStore:
         clips.sort(key=lambda m: m["created_at"], reverse=True)
         return clips[:limit]
 
-    def prune(self):
+    def prune(self, hits_only=False):
+        """The newest `keep` clips stay. Kept for good: the reference, favorites (☆) and clips saved
+        by hand (the button). hits_only: only clips with a shot count (swings no shot claimed go
+        on their own, a minute later), so practice swings never push a hit out."""
         with self.lock:
-            # kept for good: the reference, favorites (☆) and clips saved by hand (the button)
             old = sorted((m for m in self.clips.values() if m.get("created_at") and not m.get("reference")
-                          and not m.get("favorite") and m.get("trigger") != "manual"),
+                          and not m.get("favorite") and m.get("trigger") != "manual"
+                          and (m.get("shot") or not hits_only)),
                          key=lambda m: m["created_at"], reverse=True)[self.keep:]
             for m in old:
                 del self.clips[m["id"]]
@@ -1226,7 +1229,17 @@ class SwingCam:
         self.swings_seen += 1
         if self.trigger in ("both", "motion"):
             log("swing at %s (motion %.1f)" % (time.strftime("%H:%M:%S", time.localtime(impact_t)), level))
+            if self._covered(impact_t):     # GSPro's log was quicker: that swing's clip is coming
+                return
             self.cut(impact_t, "motion")
+
+    def _covered(self, t, within=1.5):
+        """A shot's clip (being written, or saved) already around moment t."""
+        with self.lock:
+            if any(j.get("shot") and abs(j["impact_at"] - t) <= within for j in self.jobs):
+                return True
+        return any(m.get("shot") and abs(m["impact_at"] - t) <= within for m in self.store.recent(10)
+                   if isinstance(m.get("impact_at"), (int, float)))
 
     def on_shot(self, shot):
         """A GSPro shot: name the swing clip it belongs to, or cut one around its fired_at.
@@ -1327,7 +1340,7 @@ class SwingCam:
                 with self.lock:
                     if job in self.jobs:
                         self.jobs.remove(job)
-            self.store.prune()
+            self.store.prune(hits_only=not self.s["keep_practice"] and self.trigger != "motion")
             self._drop_practice()
 
     def _write(self, job):
