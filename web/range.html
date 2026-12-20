@@ -113,7 +113,7 @@ td.cam { color: var(--green); font-size: 13px; }
 <div class="page">
   <div>
     <div class="screen" id="screen">
-      <video id="video" muted playsinline loop controls preload="auto" style="display:none"></video>
+      <video id="video" muted playsinline controls preload="auto" style="display:none"></video>
       <img id="live" alt="" style="display:none">
       <div class="tag" id="tag" style="display:none"></div>
       <div class="speedbar" id="speedbar" style="display:none">
@@ -163,10 +163,14 @@ function usualCell(c) {
 
 const when = t => t ? new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
 
-// The swing clip of a shot: GSPro's range sends no shot event, so the swing seen just before the
-// shot appeared (within 25 s).
+// The swing clip of a shot: the swing camera adds the range shot to the clip it belongs to (timed
+// from GSPro's log). Older clips without that: the swing seen just before the shot appeared.
 function clipOf(s) {
   if (!s?.seen_at) return null;
+  const tag = `range-${s.id}`;
+  const exact = clips.find(c => c.shot && (c.shot.merged === tag || c.shot.id === tag));
+  if (exact) return exact;
+  if (clips.some(c => c.shot?.fired_log)) return null;     // the log is on: no guessing
   let best = null;
   for (const c of clips) {
     if (c.status && c.status !== 'ready') continue;

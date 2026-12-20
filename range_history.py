@@ -78,6 +78,13 @@ def clip_of(shot, clips):
     seen = shot.get("seen_at")
     if not seen:
         return None
+    tag = "range-%s" % shot.get("id")
+    for c in clips:         # the swing camera added the shot to its clip (timed from GSPro's log)
+        s = c.get("shot") or {}
+        if s.get("merged") == tag or s.get("id") == tag:
+            return c
+    if any((c.get("shot") or {}).get("fired_log") for c in clips):
+        return None         # the log is on: no guessing by time
     best = None
     for c in clips:
         if c.get("status") not in (None, "ready") or not isinstance(c.get("impact_at"), (int, float)):
