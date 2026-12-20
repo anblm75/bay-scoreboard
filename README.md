@@ -70,7 +70,7 @@ Where the clips show:
 - **Ball hits only** (the iPad's CAMERA tab, on by default): the TV and `/replay` show a swing by
   themselves only once a ball was hit with it (a GSPro shot, in a round or on the range) or it was
   saved by hand, and play it **once** (Loop on the tab plays it over). The moment of each shot comes from
-  GSPro's own log (\"Shot Fired!\", which bay-capture copies into its database within a fraction of
+  GSPro's own log ("Shot Fired!", which bay-capture copies into its database within a fraction of
   a second, `[range] db`), so the swing is named, and replayed, right after the hit, round or range.
   When bay-api or the range (`/range/shots`) reports the shot once the ball stops, its club and carry
   are added to that clip, matched by ball speed. After a swing, nothing else counts as one
