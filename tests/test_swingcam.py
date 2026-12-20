@@ -575,6 +575,39 @@ class Fired(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
 
+class NoDoubles(unittest.TestCase):
+    def test_a_swing_already_cut_from_the_log_is_not_cut_again(self):
+        d = tempfile.mkdtemp()
+        try:
+            cam = swingcam.SwingCam(dict(clips_dir=d))
+            t = time.time() + 100          # not due yet: the jobs wait
+            cam.cut(t, "shot", shot={"id": "fired-1", "fired_log": True})
+            cam._swing(t + 0.05, 9.0)
+            self.assertEqual(len(cam.jobs), 1)
+            cam._swing(t + 10, 9.0)
+            self.assertEqual(len(cam.jobs), 2)
+            cam.jobs.clear()
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_practice_swings_do_not_push_hits_out(self):
+        d = tempfile.mkdtemp()
+        try:
+            store = swingcam.ClipStore(d, keep=2)
+            for i in range(4):
+                store.save({"id": "hit%d" % i, "created_at": 10.0 + i, "impact_at": 10.0 + i, "status": "ready",
+                            "trigger": "shot", "shot": {"id": "s%d" % i}})
+            for i in range(5):
+                store.save({"id": "prac%d" % i, "created_at": 20.0 + i, "impact_at": 20.0 + i, "status": "ready",
+                            "trigger": "motion", "shot": None})
+            store.prune(hits_only=True)
+            ids = set(store.clips)
+            self.assertEqual({i for i in ids if i.startswith("hit")}, {"hit2", "hit3"})
+            self.assertEqual(len([i for i in ids if i.startswith("prac")]), 5)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class Encode(unittest.TestCase):
     def test_a_clip_and_its_poster(self):
         frames = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=120",
