@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -662,6 +663,95 @@ class RangeFeed(threading.Thread):
             time.sleep(self.every)
 
 
+LAUNCH_RE = re.compile(r"LaunchExt Vars:\s*sp\s*([-\d.]+),\s*el\s*([-\d.]+),\s*az\s*([-\d.]+),"
+                       r"\s*ts\s*([-\d.]+)")
+
+
+def parse_iso(t):
+    """bay-capture's created_at (ISO 8601, UTC) as epoch seconds; None if it is not one."""
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(t).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+class ShotFiredFeed(threading.Thread):
+    """The moment of each shot, from GSPro's own log: bay-capture copies Player.log's lines into
+    its database (raw_events_beta) within a fraction of a second, and GSPro writes
+    "Shot Fired!" (then "LaunchExt Vars: sp <ball mph>, el, az, ts ...") as the ball launches.
+    That is seconds before bay-api or the range hear of the shot (they wait for the ball to stop),
+    so the swing is named, and replayed, at once; the later shot adds its club and carry."""
+
+    def __init__(self, db_path, on_shot, lag=0.5, every=0.25, stale=10.0):
+        super().__init__(daemon=True, name="swingcam-fired")
+        self.db_path, self.on_shot, self.lag, self.every, self.stale = Path(db_path), on_shot, lag, every, stale
+        self.state = "connecting"
+        self.last_id = None
+
+    def rows(self):
+        con = sqlite3.connect("file:%s?mode=ro" % self.db_path.as_posix(), uri=True, timeout=1)
+        try:
+            if self.last_id is None:        # what was logged before we listened is not news
+                self.last_id = con.execute("SELECT COALESCE(MAX(id), 0) FROM raw_events_beta").fetchone()[0]
+                return []
+            return con.execute("SELECT id, line, created_at FROM raw_events_beta WHERE id > ? ORDER BY id "
+                               "LIMIT 500", (self.last_id,)).fetchall()
+        finally:
+            con.close()
+
+    def step(self, rows, now=None):
+        """New log rows: a shot for each "Shot Fired!" (with the LaunchExt numbers after it).
+        Lines read in a catch-up (an old log re-read) carry the catch-up's time: skipped."""
+        now = time.time() if now is None else now
+        sent = 0
+        pending = None
+        for rid, line, created in rows:
+            self.last_id = max(self.last_id or 0, rid)
+            line = line or ""
+            if "Shot Fired!" in line:
+                if pending:
+                    sent += self._send(pending, now)
+                pending = {"row": rid, "at": parse_iso(created)}
+                continue
+            m = LAUNCH_RE.search(line)
+            if m and pending and "ball_speed_mph" not in pending:
+                sp, el, az, ts = (float(x) for x in m.groups())
+                pending.update(ball_speed_mph=round(sp, 1), vla_deg=el, hla_deg=az, spin_rpm=round(ts))
+                sent += self._send(pending, now)
+                pending = None
+        if pending:
+            sent += self._send(pending, now)
+        return sent
+
+    def _send(self, p, now):
+        if p["at"] is None or abs(now - p["at"]) > self.stale:
+            return 0
+        shot = {k: v for k, v in p.items() if k not in ("row", "at")}
+        shot.update(id="fired-%d" % p["row"], fired_at=p["at"] - self.lag, fired_log=True)
+        self.on_shot(shot)
+        return 1
+
+    def run(self):
+        while True:
+            try:
+                rows = self.rows()
+                if rows:
+                    self.step(rows)
+                self.state = "connected"
+            except Exception:       # noqa: BLE001 -- bay-capture not there, or the file busy
+                self.state = "waiting for bay-capture's database"
+            time.sleep(self.every)
+
+
+def merged_shot(first, later):
+    """GSPro's log's shot (its id, its time) with what the later report knows added."""
+    out = dict(first)
+    out.update({k: v for k, v in later.items() if v is not None and k not in ("id", "fired_at", "range")})
+    out["merged"] = later.get("id")
+    return out
+
+
 def range_shot(s, lag=2.0):
     """A /range/shots shot as a clip keeps it."""
     return {k: v for k, v in {
@@ -1010,6 +1100,7 @@ DEFAULTS = {
     "encode": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"],
     "shot_lag_seconds": 0.5, "match_before": 6.0, "match_after": 2.0, "motion_zone": [],
     "motion_gap": 1, "swing_cooldown": 3.0, "range_lag_seconds": 2.0,
+    "gspro_log_db": "", "fired_lag_seconds": 0.5, "fired_match": 1.5,
 }
 
 
@@ -1080,6 +1171,7 @@ class SwingCam:
         self.camera = None
         self.feed = None
         self.range_feed = None
+        self.fired_feed = None
         # motion_gap: compare each frame with the one this many frames before. At 120 fps one
         # frame apart a golfer who fills little of the zone moves too little to stand out from
         # the sensor's noise; a few frames apart the swing grows and the noise does not.
@@ -1140,7 +1232,20 @@ class SwingCam:
         """A GSPro shot: name the swing clip it belongs to, or cut one around its fired_at.
         Returns the clip's id, or None."""
         fired = shot.get("fired_at") or time.time()
-        lo, hi = fired - float(self.s["match_before"]), fired + float(self.s["match_after"])
+        # the same shot told again (bay-api or the range, once the ball stopped): its club and
+        # carry go to the clip GSPro's log already named, found by the ball speed
+        if not shot.get("fired_log"):
+            merged = self._merge_shot(shot, fired)
+            if merged:
+                return merged
+        if shot.get("fired_log"):           # the log's time is good to a fraction of a second
+            lo, hi = fired - float(self.s["fired_match"]), fired + float(self.s["fired_match"])
+        elif shot.get("range"):             # the range's time is only when the ball stopped
+            lo, hi = fired - float(self.s["match_before"]), fired + float(self.s["match_after"])
+            if self.fired_feed and self.fired_feed.state == "connected":
+                return None                 # the log would have named its swing; don't guess
+        else:
+            lo, hi = fired - float(self.s["match_before"]), fired + float(self.s["match_after"])
         with self.lock:             # a clip still being written takes the shot with it
             for j in sorted(self.jobs, key=lambda j: abs(j["impact_at"] - fired)):
                 if j["trigger"] != "manual" and j.get("shot") is None and lo <= j["impact_at"] <= hi:
@@ -1157,15 +1262,39 @@ class SwingCam:
             self.store.update(best["id"], shot=shot)
             log("shot %s matched clip %s" % (shot.get("id"), best["id"]))
             return best["id"]
-        if self.trigger == "motion":
+        if self.trigger == "motion" or (shot.get("range") and not shot.get("fired_log")):
             return None
-        peak = self.detector.peak_between(fired - 3.0, fired + 0.5)
+        peak = self.detector.peak_between(fired - 1.5, fired + 0.5) if shot.get("fired_log") else \
+            self.detector.peak_between(fired - 3.0, fired + 0.5)
         impact = peak[0] if peak else fired - float(self.s["shot_lag_seconds"])
         oldest = self.ring.oldest()
         if oldest is None or impact - float(self.s["pre_seconds"]) < oldest:
             log("shot %s: its swing is no longer in the buffer (raise buffer_seconds)" % shot.get("id"))
             return None
         return self.cut(impact, "shot", shot=shot)
+
+    def _merge_shot(self, shot, fired):
+        """Add a later report of a shot (club, carry...) to the clip named from GSPro's log, matched
+        by ball speed (within 0.2 mph) among log-named clips up to 25 s before. Returns the id."""
+        sp = shot.get("ball_speed_mph")
+        if sp is None:
+            return None
+
+        def same(old):
+            o = old or {}
+            return (o.get("fired_log") and o.get("ball_speed_mph") is not None
+                    and abs(o["ball_speed_mph"] - sp) <= 0.2 and not o.get("merged"))
+        with self.lock:
+            for j in self.jobs:
+                if same(j.get("shot")) and fired - 25 <= j["impact_at"] <= fired + 3:
+                    j["shot"] = merged_shot(j["shot"], shot)
+                    return j["id"]
+        for m in self.store.recent(20):
+            if same(m.get("shot")) and fired - 25 <= m["impact_at"] <= fired + 3:
+                self.store.update(m["id"], shot=merged_shot(m["shot"], shot))
+                log("shot %s added to clip %s" % (shot.get("id"), m["id"]))
+                return m["id"]
+        return None
 
     def cut(self, impact_t, trigger, shot=None, pre=None, post=None):
         """Queue a clip from impact - pre to impact + post; it is written once those frames are in."""
@@ -1268,7 +1397,7 @@ class SwingCam:
                 shutil.rmtree(self.store.path(m["id"]), ignore_errors=True)
 
     def start(self, api_host="127.0.0.1", api_port=None, api_token="", demo_shots=False,
-              scoreboard_port=None):
+              scoreboard_port=None, gspro_log_db=None):
         self.camera = Camera(self.s, self.on_frame, self.on_motion)
         self.camera.start()
         if demo_shots:
@@ -1276,6 +1405,10 @@ class SwingCam:
         elif api_port:
             self.feed = ShotFeed(api_host, api_port, self.on_shot, api_token)
             self.feed.start()
+        db = self.s["gspro_log_db"] or gspro_log_db
+        if db and not demo_shots:
+            self.fired_feed = ShotFiredFeed(db, self.on_shot, float(self.s["fired_lag_seconds"]))
+            self.fired_feed.start()
         if scoreboard_port and not demo_shots:
             self.range_feed = RangeFeed(scoreboard_port, self.on_shot, float(self.s["range_lag_seconds"]))
             self.range_feed.start()
@@ -1331,7 +1464,8 @@ class SwingCam:
                        "threshold": self.detector.threshold, "swings": self.swings_seen,
                        "zone": list(self.s["motion_zone"]), "gap": self.gap},
             "shots": {"state": self.feed.state if self.feed else "off",
-                      "range": self.range_feed.state if self.range_feed else "off"},
+                      "range": self.range_feed.state if self.range_feed else "off",
+                      "gspro_log": self.fired_feed.state if self.fired_feed else "off"},
             "keep_practice": bool(self.s["keep_practice"]),
             "trigger": self.trigger, "rotate": int(self.s["rotate"]) % 360, "mirror": bool(self.s["mirror"]),
             "saving": len(self.jobs),

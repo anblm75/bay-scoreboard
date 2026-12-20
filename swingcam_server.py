@@ -43,6 +43,11 @@ FILES = {"clip.mp4": "video/mp4", "poster.jpg": "image/jpeg",
          **{"key-%s.jpg" % k: "image/jpeg" for k in ("address", "top", "impact", "finish")}}
 
 
+def _here(p):
+    p = Path(p)
+    return p if p.is_absolute() else ROOT / p
+
+
 def settings():
     s = dict(cfg.get("swingcam", {}))
     clips = Path(s.get("clips_dir") or swingcam.DEFAULTS["clips_dir"])
@@ -314,7 +319,8 @@ def main(argv=None):
         s.update(source="demo", framerate=120, clips_dir=str(ROOT / "local" / "swingcam-demo"))
     cam = swingcam.SwingCam(s)
     cam.start(api_port=None if args.demo else cfg.get("api.port"), api_token=s.get("api_token", ""),
-              demo_shots=args.demo, scoreboard_port=cfg.get("server.port", 7485))
+              demo_shots=args.demo, scoreboard_port=cfg.get("server.port", 7485),
+              gspro_log_db=_here(cfg.get("range.db")) if cfg.get("range.db") else None)
     port = args.port or s.get("port", 7487)
     pages = tuple(s.get("page_ports", (cfg.get("server.port"), 7484)))
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(cam, pages, pose_dir))
