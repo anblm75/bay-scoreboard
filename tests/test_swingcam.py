@@ -486,6 +486,40 @@ class Gap(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
 
+class Range(unittest.TestCase):
+    def shot(self, sid, seen, **kw):
+        return dict({"id": sid, "club": "Driver", "ball_mph": 80.9, "carry_yd": 91.8, "mouse": False,
+                     "seen_at": seen}, **kw)
+
+    def test_only_new_struck_shots_in_range_mode_are_sent(self):
+        got = []
+        feed = swingcam.RangeFeed(7485, got.append, lag=2.0)
+        self.assertEqual(feed.step({"mode": "range", "shots": [self.shot("a", 100.0)]}), 0)   # already there
+        n = feed.step({"mode": "range", "shots": [self.shot("a", 100.0), self.shot("b", 200.0),
+                                                   self.shot("m", 201.0, mouse=True)]})
+        self.assertEqual(n, 1)
+        self.assertEqual((got[0]["id"], got[0]["fired_at"], got[0]["club"], got[0]["carry_yd"], got[0]["range"]),
+                         ("range-b", 198.0, "Driver", 91.8, True))
+        self.assertEqual(feed.step({"mode": "play", "shots": [self.shot("c", 300.0)]}), 0)
+
+    def test_a_range_shot_names_the_swing_before_it(self):
+        d = tempfile.mkdtemp()
+        try:
+            cam = swingcam.SwingCam(dict(clips_dir=d))
+            cam.store.save({"id": "x", "created_at": 1.0, "impact_at": 1000.0, "status": "ready",
+                            "trigger": "motion", "shot": None})
+            cid = cam.on_shot(swingcam.range_shot(self.shot("b", 1002.2)))
+            self.assertEqual(cid, "x")
+            self.assertEqual(cam.status()["latest_hit"]["id"], "x")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_defaults(self):
+        self.assertEqual(swingcam.DEFAULTS["swing_cooldown"], 3.0)
+        self.assertEqual((swingcam.VIEW_DEFAULTS["hits_only"], swingcam.VIEW_DEFAULTS["loop"]), (True, False))
+        self.assertEqual(swingcam.clean_view({"hits_only": False, "loop": True}), {"hits_only": False, "loop": True})
+
+
 class Encode(unittest.TestCase):
     def test_a_clip_and_its_poster(self):
         frames = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=120",
