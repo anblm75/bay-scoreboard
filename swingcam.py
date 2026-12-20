@@ -396,6 +396,7 @@ class Camera(threading.Thread):
         self.camera_name, self.mode = settings.get("camera", ""), None
         self.proc = None
         self.stopping = False
+        self.started = 0.0
         self.quick = False           # restarted on purpose (a new swing zone): no waiting
 
     # the input half of the ffmpeg command
@@ -479,6 +480,7 @@ class Camera(threading.Thread):
         listener.settimeout(20)
         cmd = self.command(listener.getsockname()[1])
         self.state, self.error = "starting", ""
+        self.started = time.time()            # the page reconnects its live picture when this changes
         try:
             self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                          stdin=subprocess.DEVNULL, bufsize=0)
@@ -1232,7 +1234,7 @@ class SwingCam:
         size = self.ring.size
         return {
             "camera": {"state": cam.state if cam else "off", "error": cam.error if cam else "",
-                       "name": cam.camera_name if cam else "", "fps": round(self.ring.fps(), 1),
+                       "name": cam.camera_name if cam else "", "since": round(cam.started, 2) if cam else 0, "fps": round(self.ring.fps(), 1),
                        "width": size[0] if size else None, "height": size[1] if size else None,
                        "buffered_seconds": round(now - (self.ring.oldest() or now), 1)},
             "motion": {"level": round(self.detector.level(now - 0.5), 2),

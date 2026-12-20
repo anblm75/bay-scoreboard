@@ -296,7 +296,7 @@ const video = $('video');
 let SC = `${location.protocol}//${location.hostname}:7487`;
 let speed = 0.25, clips = [], current = null, version = -1, latestSeen = null, live = false, status = null;
 let compare = false, other = null, tool = null, draft = null, shapes = [], showTempoChip = true;
-let liveKind = 'live', delaySeconds = 3, viewApplied = '';
+let liveKind = 'live', delaySeconds = 3, viewApplied = '', zoning = null, lastCamState = null;
 let skeleton = false, landmarker = null, landmarkerLoading = null, poseBusy = false, lastPoseAt = 0;
 const POSITIONS = [['address', 'Address', 'A'], ['top', 'Top', 'T'], ['impact', 'Impact', 'I'], ['finish', 'Finish', 'F']];
 
@@ -647,6 +647,9 @@ function renderShapes() {
 // ── the camera ──
 function paintStatus(s) {
   const c = s.camera, dot = $('cam-dot');
+  // the camera came back (restarted, a new swing zone, plugged in again): reconnect the picture
+  if (live && lastCamState !== null && c.since !== lastCamState) setTimeout(() => { if (live) showLive(); }, 800);
+  lastCamState = c.since;
   if (c.state === 'running') {
     dot.className = 'dot ok';
     $('cam-text').textContent = `Camera on · ${Math.round(c.fps)} fps` + (c.width ? ` · ${c.width}×${c.height}` : '');
@@ -743,10 +746,11 @@ function showLive() {
   $('live-btn').classList.toggle('on', !delay); $('delay-btn').classList.toggle('on', delay);
   const rot = status?.rotate || 0, flip = status?.mirror ? ' scaleX(-1)' : '';
   img.style.transform = `rotate(${rot}deg)${flip}`;
-  img.src = delay ? `${SC}/delayed.mjpg?seconds=${delaySeconds}&fps=30` : `${SC}/live.mjpg?fps=15`;
+  img.src = (delay ? `${SC}/delayed.mjpg?seconds=${delaySeconds}&fps=30` : `${SC}/live.mjpg?fps=15`) + `&n=${Date.now()}`;
   img.style.display = '';
   $('meter').style.display = delay || TV ? 'none' : '';
   img.onload = () => paintZone(status?.motion?.zone);
+  img.onerror = () => setTimeout(() => { if (live) showLive(); }, 2000);   // the stream dropped: try again
   paintZone(delay ? null : status?.motion?.zone);
   $('delaybar').style.display = delay && !TV ? '' : 'none';
   $('delay-btns').innerHTML = [2, 3, 5, 8].map(n =>
@@ -756,7 +760,7 @@ function showLive() {
 }
 
 // ── the swing zone: the box the detector watches (Live view) ──
-let zoning = null;
+
 function liveRect() {
   const img = $('live'), W = img.clientWidth, H = img.clientHeight;
   let a = (img.naturalWidth || 16) / (img.naturalHeight || 10);
