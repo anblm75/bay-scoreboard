@@ -382,6 +382,7 @@ function load(c) {
   }
   video.poster = `${SC}/clips/${c.id}/poster.jpg`;
   video.src = `${SC}/clips/${c.id}/clip.mp4`;
+  video.loop = !!status?.view?.loop;     // once by default: watch it, then it stops on the finish
   video.onloadedmetadata = () => { setSpeed(speed); placeDrawing(); video.play().catch(() => {}); };
 }
 function setSpeed(v) {
@@ -431,7 +432,11 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'i' || e.key === 'I') toImpact();
 });
 
-function showLatest() { if (clips[0]) load(clips[0]); }
+// hits only (the iPad's Camera tab): a swing shows by itself only once a ball was hit with it
+const isHit = c => !!(c.shot || c.trigger === 'manual' || c.trigger === 'shot');
+const hitsOnly = () => status?.view?.hits_only !== false;
+const newestShown = () => (hitsOnly() ? clips.find(isHit) : clips[0]);
+function showLatest() { const c = newestShown(); if (c) load(c); }
 
 // ── swing analysis: tempo, the key positions, the motion under the scrub bar ──
 const fmtRel = (off, c) => { const r = off - c.impact_offset; return Math.abs(r) < 0.004 ? 'impact' : `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(2)} s`; };
@@ -680,7 +685,7 @@ async function poll() {
     if (status.version !== version) {
       version = status.version;
       clips = (await (await fetch(`${SC}/api/clips?limit=60`, { cache: 'no-store' })).json()).data;
-      const newest = clips[0];
+      const newest = newestShown();
       if (WANT && !TV) {
         const want = WANT; WANT = null;
         let c = clips.find(x => x.id === want);

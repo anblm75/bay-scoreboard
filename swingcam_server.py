@@ -314,7 +314,7 @@ def main(argv=None):
         s.update(source="demo", framerate=120, clips_dir=str(ROOT / "local" / "swingcam-demo"))
     cam = swingcam.SwingCam(s)
     cam.start(api_port=None if args.demo else cfg.get("api.port"), api_token=s.get("api_token", ""),
-              demo_shots=args.demo)
+              demo_shots=args.demo, scoreboard_port=cfg.get("server.port", 7485))
     port = args.port or s.get("port", 7487)
     pages = tuple(s.get("page_ports", (cfg.get("server.port"), 7484)))
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(cam, pages, pose_dir))

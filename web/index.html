@@ -1389,8 +1389,9 @@ RangeData.watchMode(applyBayMode);
 
 // ── Swing replay on the TV ──
 // The swing camera (swingcam_server.py, ports.swingcam) saves a clip of each swing. While the
-// TV tab is open, each new one pops up over the picture, looping in slow motion, for
-// [replay] tv_seconds; a tap hides it. The full player is /replay.
+// TV tab is open, each new one pops up over the picture in slow motion, once (or looping, for
+// [replay] tv_seconds, if the iPad's Camera tab says loop); a tap hides it. With "hits only" on
+// (the default) only swings that hit a ball pop up. The full player is /replay.
 let tvReplay = { base: null, seen: undefined, version: -1, timer: null, hideAt: 0, speed: 0.25, seconds: 30 };
 function startTvReplay(cfg) {
   const r = cfg.replay || {};
@@ -1405,7 +1406,10 @@ function startTvReplay(cfg) {
 async function pollTvReplay() {
   try {
     const r = await fetch(tvReplay.base + '/api/status', { cache: 'no-store' });
-    const s = await r.json(), c = s.latest;
+    const s = await r.json();
+    // hits only (set on the iPad's Camera tab): just the swings that hit a ball
+    const c = s.view?.hits_only === false ? s.latest : s.latest_hit;
+    tvReplay.loop = !!s.view?.loop;
     if (tvReplay.seen === undefined) tvReplay.seen = c?.id ?? null;   // what was there before: not news
     else if (c && c.status === 'ready' && c.id !== tvReplay.seen && Date.now() / 1000 - c.impact_at < 60) {
       tvReplay.seen = c.id;
@@ -1434,6 +1438,8 @@ function showTvReplay(c) {
   if (c.width && c.height) box.style.setProperty('--replay-ar', `${c.width} / ${c.height}`);
   tvReplayCaption(c);
   v.src = `${tvReplay.base}/clips/${c.id}/clip.mp4`;
+  v.loop = tvReplay.loop;                // once by default; it goes a few seconds after the finish
+  v.onended = () => { if (!v.loop) tvReplay.hideAt = Math.min(tvReplay.hideAt, Date.now() + 3000); };
   v.onloadedmetadata = () => { v.defaultPlaybackRate = v.playbackRate = tvReplay.speed; v.play().catch(() => {}); };
   box.classList.add('show');
   tvReplay.hideAt = Date.now() + tvReplay.seconds * 1000;

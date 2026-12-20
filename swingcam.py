@@ -612,6 +612,67 @@ class ShotFeed(threading.Thread):
         self.on_shot(shot)
 
 
+class RangeFeed(threading.Thread):
+    """GSPro's driving range sends no shot event, so bay-api never hears of range shots. The
+    scoreboard reads them (from bay-capture's copies of GSPro's round file) and serves them at
+    /range/shots, each with seen_at: when it first saw it, a second or two after impact. While the
+    scoreboard is in Range mode this asks every second and calls on_shot for each new one."""
+
+    def __init__(self, port, on_shot, lag=2.0, every=1.0, host="127.0.0.1"):
+        super().__init__(daemon=True, name="swingcam-range")
+        self.host, self.port, self.on_shot, self.lag, self.every = host, port, on_shot, lag, every
+        self.state = "connecting"
+        self.seen = None            # shot ids already there; None until the first answer
+
+    def poll(self):
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=4)
+        conn.request("GET", "/range/shots")
+        r = conn.getresponse()
+        body = r.read()
+        if r.status != 200:
+            raise RuntimeError("/range/shots answered %s" % r.status)
+        return json.loads(body)
+
+    def step(self, data):
+        """One answer: the new shots go to on_shot. Returns how many."""
+        shots = [s for s in (data.get("shots") or []) if isinstance(s, dict) and s.get("id")]
+        if self.seen is None:               # those there already were hit before we listened
+            self.seen = {s["id"] for s in shots}
+            return 0
+        n = 0
+        for s in shots:
+            if s["id"] in self.seen:
+                continue
+            self.seen.add(s["id"])
+            if s.get("mouse") or not isinstance(s.get("seen_at"), (int, float)):
+                continue
+            if data.get("mode") != "range":
+                continue
+            self.on_shot(range_shot(s, self.lag))
+            n += 1
+        return n
+
+    def run(self):
+        while True:
+            try:
+                self.step(self.poll())
+                self.state = "connected"
+            except Exception:       # noqa: BLE001 -- the scoreboard restarting, or not running
+                self.state = "waiting for the scoreboard"
+            time.sleep(self.every)
+
+
+def range_shot(s, lag=2.0):
+    """A /range/shots shot as a clip keeps it."""
+    return {k: v for k, v in {
+        "id": "range-%s" % s["id"], "range": True, "player_name": "Range",
+        "fired_at": s["seen_at"] - lag, "club": s.get("club"), "club_speed_mph": s.get("club_mph"),
+        "club_path_deg": s.get("path_deg"), "ball_speed_mph": s.get("ball_mph"),
+        "vla_deg": s.get("launch_deg"), "hla_deg": s.get("dir_deg"), "spin_rpm": s.get("spin_rpm"),
+        "carry_yd": s.get("carry_yd"),
+    }.items() if v is not None}
+
+
 def shot_summary(s):
     """What a clip keeps of a /v1/shots/{id} answer."""
     club, launch, result = s.get("club") or {}, s.get("launch") or {}, s.get("result") or {}
@@ -710,7 +771,10 @@ def clean_details(d):
 
 
 VIEW_DEFAULTS = {"mode": "replay", "delay_seconds": 3, "speed": 0.25, "skeleton": False, "grid": False,
-                 "drawings": True, "tempo": True, "ghost": False, "ghost_opacity": 0.5}
+                 "drawings": True, "tempo": True, "ghost": False, "ghost_opacity": 0.5,
+                 # hits_only: replay only swings that hit a ball (a GSPro shot, round or range) and
+                 # clips saved by hand; loop: keep replaying, or play once and stop
+                 "hits_only": True, "loop": False}
 VIEW_CHOICES = {"mode": ("replay", "delay", "live"), "delay_seconds": (2, 3, 5, 8),
                 "speed": (0.125, 0.25, 0.5, 1)}
 
@@ -945,7 +1009,7 @@ DEFAULTS = {
     "keep_clips": 5, "clips_dir": "local/swingcam", "max_height": 0,
     "encode": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"],
     "shot_lag_seconds": 0.5, "match_before": 6.0, "match_after": 2.0, "motion_zone": [],
-    "motion_gap": 1,
+    "motion_gap": 1, "swing_cooldown": 3.0, "range_lag_seconds": 2.0,
 }
 
 
@@ -1009,11 +1073,13 @@ class SwingCam:
         self.s = dict(DEFAULTS, **settings)
         self.trigger = self.s["trigger"]
         self.ring = RingBuffer(float(self.s["buffer_seconds"]))
-        self.detector = SwingDetector(self._swing, threshold=float(self.s["motion_threshold"]))
+        self.detector = SwingDetector(self._swing, threshold=float(self.s["motion_threshold"]),
+                                      cooldown_s=float(self.s["swing_cooldown"]))
         self.store = ClipStore(self.s["clips_dir"], int(self.s["keep_clips"]))
         self.encoder = encoder
         self.camera = None
         self.feed = None
+        self.range_feed = None
         # motion_gap: compare each frame with the one this many frames before. At 120 fps one
         # frame apart a golfer who fills little of the zone moves too little to stand out from
         # the sensor's noise; a few frames apart the swing grows and the noise does not.
@@ -1201,7 +1267,8 @@ class SwingCam:
                     self.store.version += 1
                 shutil.rmtree(self.store.path(m["id"]), ignore_errors=True)
 
-    def start(self, api_host="127.0.0.1", api_port=None, api_token="", demo_shots=False):
+    def start(self, api_host="127.0.0.1", api_port=None, api_token="", demo_shots=False,
+              scoreboard_port=None):
         self.camera = Camera(self.s, self.on_frame, self.on_motion)
         self.camera.start()
         if demo_shots:
@@ -1209,6 +1276,9 @@ class SwingCam:
         elif api_port:
             self.feed = ShotFeed(api_host, api_port, self.on_shot, api_token)
             self.feed.start()
+        if scoreboard_port and not demo_shots:
+            self.range_feed = RangeFeed(scoreboard_port, self.on_shot, float(self.s["range_lag_seconds"]))
+            self.range_feed.start()
 
     def set_view(self, changes):
         with self.lock:
@@ -1260,10 +1330,14 @@ class SwingCam:
                        "peak": round(self.detector.level(now - 5.0), 2),
                        "threshold": self.detector.threshold, "swings": self.swings_seen,
                        "zone": list(self.s["motion_zone"]), "gap": self.gap},
-            "shots": {"state": self.feed.state if self.feed else "off"},
+            "shots": {"state": self.feed.state if self.feed else "off",
+                      "range": self.range_feed.state if self.range_feed else "off"},
+            "keep_practice": bool(self.s["keep_practice"]),
             "trigger": self.trigger, "rotate": int(self.s["rotate"]) % 360, "mirror": bool(self.s["mirror"]),
             "saving": len(self.jobs),
             "latest": latest[0] if latest else None, "version": self.store.version,
+            "latest_hit": next((m for m in self.store.recent(30)
+                                if m.get("shot") or m.get("trigger") in ("manual", "shot")), None),
             "reference": self.store.reference(), "view": dict(self.view),
         }
 
