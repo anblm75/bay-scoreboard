@@ -88,7 +88,7 @@ body.awake .tools { opacity: 1; }
 <div class="wrap">
   <div class="stage">
     <div class="screen" id="screen">
-      <video id="video" muted playsinline loop preload="auto" style="display:none"></video>
+      <video id="video" muted playsinline preload="auto" style="display:none"></video>
       <img id="live" alt="" style="display:none">
       <div class="tag" id="tag" style="display:none"></div>
       <div class="speed" id="speed" style="display:none"></div>
@@ -120,7 +120,7 @@ const $ = id => document.getElementById(id);
 const F = RangeData.f;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const EMBEDDED = window.parent !== window;     // inside the TV tab, which switches modes itself
-let data = null, SC = null, speed = 0.25, idle = 'replay', clipShown = null;
+let data = null, SC = null, speed = 0.25, idle = 'replay', clipShown = null, loop = false, played = null;
 let view = { chart: 'club', tv: 'live' }, usual = new Map();
 
 // This session's carry against the usual (the saved sessions of the last 30 days): "158 ▲3".
@@ -202,7 +202,12 @@ async function pollCamera() {
   let s = null;
   try { s = await fetch(`${SC}/api/status`, { cache: 'no-store' }).then(r => r.json()); } catch { /* not running */ }
   const camOn = s && s.camera?.state === 'running';
-  const c = s?.latest?.status === 'ready' ? s.latest : null;
+  // ball hits only (the iPad's Camera tab, on by default): just the swings that hit a ball
+  const pick = s?.view?.hits_only === false ? s?.latest : s?.latest_hit;
+  const c = pick?.status === 'ready' ? pick : null;
+  loop = !!s?.view?.loop;
+  // played once (the default): back to the live picture until the next hit
+  if (c && !loop && played === c.id && camOn) return showLive();
   if (idle === 'live' && camOn && (!c || Date.now() / 1000 - c.impact_at > 30)) return showLive();
   if (c) return showClip(c);
   if (camOn) return showLive();
@@ -230,12 +235,14 @@ function showClip(c) {
   if (clipShown !== c.id) {
     clipShown = c.id;
     v.src = `${SC}/clips/${c.id}/clip.mp4`;
+    v.loop = loop;
+    v.onended = () => { if (!v.loop) played = c.id; };
     v.onloadedmetadata = () => { v.defaultPlaybackRate = v.playbackRate = speed; v.play().catch(() => {}); };
     v.style.display = '';
   }
-  // The range shot it was: GSPro's range sends no shot event, so match by time.
+  // The range shot it was: the camera adds it to the clip (timed from GSPro's log)
   const shots = data?.shots || [];
-  const s = shots.slice().reverse().find(x => x.seen_at && Math.abs(x.seen_at - c.impact_at) < 25);
+  const s = shots.find(x => c.shot && (c.shot.merged === `range-${x.id}` || c.shot.id === `range-${x.id}`));
   const when = new Date(c.impact_at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   $('tag').style.display = '';
   const tempo = c.analysis?.tempo ? ` · tempo ${c.analysis.tempo.ratio} : 1` : '';
