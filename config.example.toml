@@ -88,6 +88,9 @@ mirror = false
 #   "shots"  for each GSPro shot only: practice swings are never saved
 trigger = "both"
 motion_threshold = 4.0   # how much movement is a swing; the replay page's Live view shows the level
+motion_zone = []         # [x, y, w, h] fractions of the picture: watch only this box for swings
+                         # (walking about elsewhere is ignored). Easier: draw it in Live view, which
+                         # saves it (and the trigger level) in clips_dir/detector.json, over these two.
 keep_practice = true     # keep swings no GSPro shot claimed (labelled "Practice swing")
 pre_seconds = 2.0        # how much of the swing before impact (takeaway and backswing)
 post_seconds = 1.5       # and after it (the follow-through)

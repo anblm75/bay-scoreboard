@@ -67,6 +67,10 @@ Where the clips show:
     others are compared with (it is never deleted).
 - **Live view** on `/replay` shows the camera live, to aim it, with a movement meter for setting
   `motion_threshold`.
+- **Swing zone** (in Live view): drag a box around the golfer and the club's whole swing, and the
+  detector watches only that box. A golfer who fills a small part of the picture barely moves the
+  whole-picture average, while someone walking near the camera moves a lot of it; inside the box
+  it is the other way round. The − / + buttons set the trigger level; both are kept.
 - **Skeleton** traces the spine, shoulders, arms, hips and legs on the swing, with the spine's
   tilt and the knee and elbow angles. It runs in the browser (MediaPipe pose, Apache 2.0); the
   model and its code, about 25 MB, are fetched once into `local/pose/` when the server starts, or by hand with

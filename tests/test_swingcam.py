@@ -381,6 +381,14 @@ class Http(unittest.TestCase):
             self.assertEqual(e.exception.code, 400, bad)
         self.post("/api/view", {"mode": "replay", "skeleton": False})
 
+    def test_detector_endpoint(self):
+        z = json.loads(self.post("/api/detector", {"zone": [0.2, 0.2, 0.5, 0.6]}).read())
+        self.assertEqual(z["zone"], [0.2, 0.2, 0.5, 0.6])
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.post("/api/detector", {"zone": [0, 0, 3, 3]})
+        self.assertEqual(e.exception.code, 400)
+        self.post("/api/detector", {"zone": []})
+
     def test_delayed_stream_is_served(self):
         r = self.get("/delayed.mjpg?seconds=0.5&fps=5")
         self.assertIn("multipart/x-mixed-replace", r.headers["Content-Type"])
@@ -398,6 +406,47 @@ class Http(unittest.TestCase):
 
 
 @unittest.skipUnless(FFMPEG, "ffmpeg not installed")
+class Zone(unittest.TestCase):
+    def test_clean_zone(self):
+        self.assertEqual(swingcam.clean_zone([]), [])
+        self.assertEqual(swingcam.clean_zone(None), [])
+        self.assertEqual(swingcam.clean_zone([0.33, 0.15, 0.3, 0.58]), [0.33, 0.15, 0.3, 0.58])
+        for bad in ([0, 0, 0.01, 0.5], [0.9, 0, 0.5, 0.5], [0, 0, 1], "x", [True, 0, 0.5, 0.5], [-0.1, 0, 0.5, 0.5]):
+            with self.assertRaises(ValueError):
+                swingcam.clean_zone(bad)
+
+    def test_clean_detector(self):
+        self.assertEqual(swingcam.clean_detector({"threshold": 6}), {"threshold": 6.0})
+        self.assertEqual(swingcam.clean_detector({"zone": []}), {"zone": []})
+        for bad in ({}, {"threshold": 0}, {"threshold": True}, {"zone": [0, 0, 2, 2]}, {"other": 1}, []):
+            self.assertIsNone(swingcam.clean_detector(bad))
+
+    def test_motion_filters(self):
+        self.assertEqual(swingcam.motion_filters(0, False, []), [])
+        vf = swingcam.motion_filters(0, True, [0.25, 0.1, 0.5, 0.8])
+        self.assertEqual(vf[0], "hflip")
+        self.assertEqual(vf[1], "crop=trunc(iw*0.5/2)*2:trunc(ih*0.8/2)*2:trunc(iw*0.25):trunc(ih*0.1)")
+
+    def test_zone_in_the_ffmpeg_command(self):
+        cam = swingcam.Camera(dict(swingcam.DEFAULTS, source="demo", motion_zone=[0.3, 0.1, 0.4, 0.8]),
+                              None, None)
+        vf = cam.command(9999)[cam.command(9999).index("tcp://127.0.0.1:9999") - 4 + 1]
+        self.assertTrue(vf.startswith("crop=") and vf.endswith("format=gray"), vf)
+
+    def test_set_detector_saved_and_restored(self):
+        d = tempfile.mkdtemp()
+        try:
+            cam = swingcam.SwingCam(dict(clips_dir=d))
+            out = cam.set_detector({"zone": [0.3, 0.1, 0.4, 0.8], "threshold": 2.5})
+            self.assertEqual(out, {"zone": [0.3, 0.1, 0.4, 0.8], "threshold": 2.5})
+            self.assertEqual(cam.status()["motion"]["zone"], [0.3, 0.1, 0.4, 0.8])
+            again = swingcam.SwingCam(dict(clips_dir=d))
+            self.assertEqual((again.s["motion_zone"], again.detector.threshold), ([0.3, 0.1, 0.4, 0.8], 2.5))
+            self.assertIn("peak", again.status()["motion"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class Encode(unittest.TestCase):
     def test_a_clip_and_its_poster(self):
         frames = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=120",

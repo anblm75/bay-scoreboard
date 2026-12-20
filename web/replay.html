@@ -62,6 +62,14 @@ button { font: inherit; cursor: pointer; }
 .meter .bar { position: relative; height: 12px; border-radius: 6px; background: rgba(255,255,255,.12); margin-top: 8px; overflow: hidden; }
 .meter .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #4ae884; transition: width .15s; }
 .meter .line { position: absolute; top: -2px; bottom: -2px; width: 3px; background: var(--accent); left: 33.3%; }
+.meter .mrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.meter .mrow .btn { padding: 4px 10px; font-size: 13px; }
+.meter .nums { margin-top: 6px; font-size: 13px; }
+.meter .nums b { color: var(--text); }
+.zonebox { position: absolute; border: 3px dashed #f5c95c; border-radius: 6px; pointer-events: none;
+           box-shadow: 0 0 0 9999px rgba(0,0,0,.35); display: none; }
+.zonebox::after { content: 'Swing zone'; position: absolute; left: 6px; top: 4px; font: 600 13px var(--sans); color: #f5c95c; }
+.zonecap { position: absolute; inset: 0; cursor: crosshair; touch-action: none; display: none; z-index: 5; }
 
 .chips { display: flex; gap: 10px; flex-wrap: wrap; }
 .chip { background: var(--paper); color: var(--ink); border-radius: 10px; padding: 8px 14px; min-width: 110px; }
@@ -188,6 +196,8 @@ body.tv .chip .val { font-size: 30px; }
           <video id="video" muted playsinline loop preload="auto" crossorigin="anonymous"></video>
           <img id="live" class="live" alt="" style="display:none">
           <div class="grid" id="grid"></div>
+          <div class="zonebox" id="zonebox"></div>
+          <div class="zonecap" id="zonecap"></div>
           <canvas class="skel" id="skel"></canvas>
           <svg class="draw" id="draw"></svg>
         </div>
@@ -208,8 +218,17 @@ body.tv .chip .val { font-size: 30px; }
           <a id="arc-save" download="swing-arc.jpg" href="#">Save picture</a>
           <button class="btn" onclick="$('arc').style.display='none'">Close</button></div></div>
       <div class="meter" id="meter" style="display:none">
-        Movement. A swing should push the bar well past the yellow line; standing still should not reach it.
+        <div class="mrow">
+          <span id="meter-text" style="flex:1;min-width:220px">Movement in the swing zone. A swing should push the bar well past the yellow line; standing still should not reach it.</span>
+          <button class="btn" id="zone-btn" onclick="startZone()" title="Watch only the box around you and the club: walking about elsewhere is ignored">Set swing zone</button>
+          <button class="btn" id="zone-clear" onclick="saveZone([])" style="display:none">Whole picture</button>
+          <span>Trigger
+            <button class="btn" onclick="nudgeThreshold(0.8)" title="Lower: catches softer swings">&minus;</button>
+            <b id="thr">4</b>
+            <button class="btn" onclick="nudgeThreshold(1.25)" title="Higher: ignores more movement">+</button></span>
+        </div>
         <div class="bar"><div class="fill" id="meter-fill"></div><div class="line"></div></div>
+        <div class="nums" id="meter-nums"></div>
       </div>
     </div>
     <div class="chips" id="chips"></div>
@@ -638,9 +657,15 @@ function paintStatus(s) {
     $('cam-pill').title = c.error || '';
   }
   if (live) {
-    const t = s.motion.threshold || 4;
-    $('meter-fill').style.width = `${Math.min(100, 100 * s.motion.level / (3 * t))}%`;
-    $('meter-fill').style.background = s.motion.level >= t ? '#f5c95c' : '#4ae884';
+    const t = s.motion.threshold || 4, m = s.motion;
+    $('meter-fill').style.width = `${Math.min(100, 100 * m.level / (3 * t))}%`;
+    $('meter-fill').style.background = m.level >= t ? '#f5c95c' : '#4ae884';
+    $('thr').textContent = +t.toFixed(1);
+    $('meter-nums').innerHTML = `Now <b>${m.level.toFixed(1)}</b> · strongest in the last 5 s <b>${(m.peak ?? m.level).toFixed(1)}</b>`
+      + ` · a swing must pass <b>${+t.toFixed(1)}</b> and peak at <b>${+(1.5 * t).toFixed(1)}</b> · swings caught <b>${m.swings}</b>`;
+    if (!zoning) paintZone(m.zone);
+    $('zone-clear').style.display = m.zone && m.zone.length ? '' : 'none';
+    $('zone-btn').textContent = m.zone && m.zone.length ? 'Redraw swing zone' : 'Set swing zone';
   }
 }
 async function poll() {
@@ -708,6 +733,7 @@ function toggleLive(kind = 'live') {
     img.src = ''; img.style.display = 'none';
     video.style.display = ''; $('skel').style.display = '';
     $('meter').style.display = 'none'; $('delaybar').style.display = 'none';
+    $('zonebox').style.display = 'none'; $('zonecap').style.display = 'none'; zoning = null;
     $('live-btn').classList.remove('on'); $('delay-btn').classList.remove('on');
     if (current) { const c = current; current = null; load(c); } else $('tag').style.display = 'none';
   }
@@ -720,12 +746,80 @@ function showLive() {
   img.src = delay ? `${SC}/delayed.mjpg?seconds=${delaySeconds}&fps=30` : `${SC}/live.mjpg?fps=15`;
   img.style.display = '';
   $('meter').style.display = delay || TV ? 'none' : '';
+  img.onload = () => paintZone(status?.motion?.zone);
+  paintZone(delay ? null : status?.motion?.zone);
   $('delaybar').style.display = delay && !TV ? '' : 'none';
   $('delay-btns').innerHTML = [2, 3, 5, 8].map(n =>
     `<button class="btn${n === delaySeconds ? ' on' : ''}" onclick="delaySeconds=${n};showLive()">${n} s</button>`).join(' ');
   $('tag').style.display = '';
   $('tag').innerHTML = delay ? `Delay · ${delaySeconds} s<small>swing, then look up</small>` : 'Live<small>aim the camera; swings still save</small>';
 }
+
+// ── the swing zone: the box the detector watches (Live view) ──
+let zoning = null;
+function liveRect() {
+  const img = $('live'), W = img.clientWidth, H = img.clientHeight;
+  let a = (img.naturalWidth || 16) / (img.naturalHeight || 10);
+  if ((status?.rotate || 0) % 180) a = 1 / a;
+  let cw = W, ch = W / a;
+  if (ch > H) { ch = H; cw = H * a; }
+  return { x: (W - cw) / 2, y: (H - ch) / 2, w: cw, h: ch };
+}
+function paintZone(z) {
+  const el = $('zonebox');
+  if (!live || liveKind !== 'live' || TV || !z || !z.length) { el.style.display = 'none'; return; }
+  const r = liveRect();
+  Object.assign(el.style, { display: 'block', left: `${r.x + z[0] * r.w}px`, top: `${r.y + z[1] * r.h}px`,
+                            width: `${z[2] * r.w}px`, height: `${z[3] * r.h}px` });
+}
+function zonePoint(e) {
+  const b = zoomEl.getBoundingClientRect(), r = liveRect();
+  const x = ((e.clientX - b.left) / Z.k - r.x) / r.w, y = ((e.clientY - b.top) / Z.k - r.y) / r.h;
+  return [Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))];
+}
+function startZone() {
+  zoning = { start: null };
+  $('zonecap').style.display = 'block';
+  $('meter-text').textContent = 'Drag a box around you and the club\'s whole swing: the top of the backswing to the finish.';
+}
+const zonecap = $('zonecap');
+zonecap.addEventListener('pointerdown', e => {
+  if (!zoning) return;
+  zonecap.setPointerCapture(e.pointerId);
+  zoning.start = zonePoint(e); e.preventDefault(); e.stopPropagation();   // not a pan of the zoomed picture
+});
+zonecap.addEventListener('pointermove', e => {
+  if (!zoning?.start) return;
+  const [x0, y0] = zoning.start, [x1, y1] = zonePoint(e);
+  zoning.box = [Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)];
+  paintZone(zoning.box);
+});
+zonecap.addEventListener('pointerup', e => {
+  if (!zoning) return;
+  const box = zoning.box;
+  zoning = null; zonecap.style.display = 'none';
+  $('meter-text').textContent = 'Movement in the swing zone. A swing should push the bar well past the yellow line; standing still should not reach it.';
+  if (box && box[2] >= 0.05 && box[3] >= 0.05) saveZone(box.map(v => +v.toFixed(3)));
+  else paintZone(status?.motion?.zone);
+});
+async function postDetector(body) {
+  try {
+    const r = await fetch(`${SC}/api/detector`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                  body: JSON.stringify(body) });
+    if (r.ok && status) status.motion = { ...status.motion, ...(await r.json()) };
+  } catch { /* the next poll shows what the server holds */ }
+  poll();
+}
+function saveZone(z) {
+  $('meter-text').textContent = z.length ? 'Swing zone saved. The detector restarts on it (a second or two).'
+                                         : 'Watching the whole picture again.';
+  postDetector({ zone: z });
+}
+function nudgeThreshold(f) {
+  const t = status?.motion?.threshold || 4;
+  postDetector({ threshold: Math.max(0.5, Math.min(100, +(t * f).toFixed(1))) });
+}
+window.addEventListener('resize', () => paintZone(status?.motion?.zone));
 
 // ── zoom and grid ──
 const zoomEl = $('zoom'), paneA = $('pane-a');
