@@ -396,6 +396,7 @@ class Camera(threading.Thread):
         self.camera_name, self.mode = settings.get("camera", ""), None
         self.proc = None
         self.stopping = False
+        self.quick = False           # restarted on purpose (a new swing zone): no waiting
 
     # the input half of the ffmpeg command
     def input_args(self):
@@ -439,9 +440,11 @@ class Camera(threading.Thread):
         pre = ["-lowres", "2"] if is_mjpeg else []
         frames = ["-c:v", "copy"] if is_mjpeg else ["-c:v", "mjpeg", "-q:v", "3", "-pix_fmt", "yuvj420p"]
         motion_fps = self.s.get("motion_fps", 60)
+        vf = motion_filters(self.s.get("rotate", 0), self.s.get("mirror", False), self.s.get("motion_zone"))
+        vf += ["fps=%s" % motion_fps, "scale=%d:%d" % (MOTION_W, MOTION_H), "format=gray"]
         return ([self.s["ffmpeg"], "-hide_banner", "-loglevel", "error", "-nostdin"] + pre + inp +
                 ["-map", "0:v"] + frames + ["-f", "mjpeg", "pipe:1",
-                 "-map", "0:v", "-vf", "fps=%s,scale=%d:%d,format=gray" % (motion_fps, MOTION_W, MOTION_H),
+                 "-map", "0:v", "-vf", ",".join(vf),
                  "-f", "rawvideo", "tcp://127.0.0.1:%d" % motion_port])
 
     def run(self):
@@ -463,6 +466,10 @@ class Camera(threading.Thread):
                 said = self.error
             if ran:
                 said = None
+            if self.quick:
+                self.quick, said = False, self.error
+                time.sleep(0.3)
+                continue
             time.sleep(3 if ran else 10)
 
     def _run_once(self):
@@ -521,6 +528,12 @@ class Camera(threading.Thread):
                     frame = bytes(buf[:size])
                     del buf[:size]
                     self.on_motion(clock.stamp(time.time()), frame)
+
+    def restart(self):
+        """Start ffmpeg again at once, with the settings as they are now."""
+        if self.proc and self.proc.poll() is None:
+            self.quick = True
+            self.proc.kill()
 
     def stop(self):
         self.stopping = True
@@ -928,8 +941,50 @@ DEFAULTS = {
     "trigger": "both", "motion_threshold": 4.0, "motion_fps": 120, "keep_practice": True,
     "keep_clips": 200, "clips_dir": "local/swingcam", "max_height": 0,
     "encode": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"],
-    "shot_lag_seconds": 0.5, "match_before": 6.0, "match_after": 2.0,
+    "shot_lag_seconds": 0.5, "match_before": 6.0, "match_after": 2.0, "motion_zone": [],
 }
+
+
+def clean_zone(z):
+    """The swing zone: [x, y, w, h] as fractions of the picture (as shown, turned the way the
+    camera is mounted), or [] for the whole picture. ValueError if it is not one."""
+    if z is None or z == []:
+        return []
+    if (not isinstance(z, (list, tuple)) or len(z) != 4
+            or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in z)):
+        raise ValueError("zone: [x, y, w, h] as fractions, or []")
+    x, y, w, h = (float(v) for v in z)
+    if not (0 <= x < 1 and 0 <= y < 1 and 0.05 <= w <= 1 and 0.05 <= h <= 1
+            and x + w <= 1.001 and y + h <= 1.001):
+        raise ValueError("zone: inside the picture, at least 5% each way")
+    return [round(x, 3), round(y, 3), round(min(w, 1 - x), 3), round(min(h, 1 - y), 3)]
+
+
+def clean_detector(d):
+    """Changes to the swing detector from the page: the zone and the threshold. None if not valid."""
+    if not isinstance(d, dict) or not d or set(d) - {"zone", "threshold"}:
+        return None
+    out = {}
+    try:
+        if "zone" in d:
+            out["zone"] = clean_zone(d["zone"])
+    except ValueError:
+        return None
+    if "threshold" in d:
+        t = d["threshold"]
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or not 0.5 <= t <= 100:
+            return None
+        out["threshold"] = round(float(t), 2)
+    return out
+
+
+def motion_filters(rotate=0, mirror=False, zone=None):
+    """The detector's copy: turned like the picture, then cut to the swing zone, if there is one."""
+    vf = view_filters(rotate, mirror)
+    if zone:
+        x, y, w, h = zone
+        vf = vf + ["crop=trunc(iw*%g/2)*2:trunc(ih*%g/2)*2:trunc(iw*%g):trunc(ih*%g)" % (w, h, x, y)]
+    return vf
 
 
 class SwingCam:
@@ -963,6 +1018,18 @@ class SwingCam:
             self.view.update(clean_view(json.loads(self.view_file.read_text(encoding="utf-8"))) or {})
         except (OSError, ValueError):
             pass
+        # the swing zone and threshold set from the page (Live view) win over config.toml's
+        self.detector_file = Path(self.s["clips_dir"]) / "detector.json"
+        try:
+            saved = clean_detector(json.loads(self.detector_file.read_text(encoding="utf-8"))) or {}
+        except (OSError, ValueError):
+            saved = {}
+        try:
+            self.s["motion_zone"] = clean_zone(saved.get("zone", self.s["motion_zone"]))
+        except ValueError:
+            self.s["motion_zone"] = []
+        if "threshold" in saved:
+            self.detector.threshold = saved["threshold"]
         threading.Thread(target=self._worker, daemon=True, name="swingcam-clips").start()
 
     # inputs
@@ -1135,6 +1202,29 @@ class SwingCam:
         os.replace(tmp, self.view_file)
         return view
 
+    def set_detector(self, changes):
+        """A new swing zone (the camera's detector copy restarts, cut to it) and/or threshold."""
+        with self.lock:
+            if "threshold" in changes:
+                self.detector.threshold = changes["threshold"]
+            new_zone = "zone" in changes and changes["zone"] != self.s["motion_zone"]
+            if new_zone:
+                self.s["motion_zone"] = changes["zone"]
+            saved = {"zone": self.s["motion_zone"], "threshold": self.detector.threshold}
+        Path(self.s["clips_dir"]).mkdir(parents=True, exist_ok=True)
+        tmp = self.detector_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(saved), encoding="utf-8")
+        os.replace(tmp, self.detector_file)
+        if new_zone:
+            # a different picture: the room's noise floor and the last frame no longer apply
+            self.prev_grey = None
+            self.recent_energy.clear()
+            self.detector.floor, self.detector.burst = None, None
+            if self.camera:
+                self.camera.restart()
+        log("swing detector: zone %s, threshold %g" % (saved["zone"] or "whole picture", saved["threshold"]))
+        return saved
+
     def status(self):
         now = time.time()
         latest = self.store.recent(1)
@@ -1146,7 +1236,9 @@ class SwingCam:
                        "width": size[0] if size else None, "height": size[1] if size else None,
                        "buffered_seconds": round(now - (self.ring.oldest() or now), 1)},
             "motion": {"level": round(self.detector.level(now - 0.5), 2),
-                       "threshold": self.detector.threshold, "swings": self.swings_seen},
+                       "peak": round(self.detector.level(now - 5.0), 2),
+                       "threshold": self.detector.threshold, "swings": self.swings_seen,
+                       "zone": list(self.s["motion_zone"])},
             "shots": {"state": self.feed.state if self.feed else "off"},
             "trigger": self.trigger, "rotate": int(self.s["rotate"]) % 360, "mirror": bool(self.s["mirror"]),
             "saving": len(self.jobs),

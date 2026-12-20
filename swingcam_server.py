@@ -155,6 +155,15 @@ def make_handler(cam, page_ports=(), pose_dir=None):
                 if changes is None:
                     return self._error(400, "Send what to change, e.g. {\"skeleton\": true, \"mode\": \"delay\"}.")
                 return self._json(cam.set_view(changes))
+            if url.path == "/api/detector":
+                try:
+                    changes = swingcam.clean_detector(json.loads(body or b"{}"))
+                except ValueError:
+                    changes = None
+                if changes is None:
+                    return self._error(400, "Send {\"zone\": [x, y, w, h] as fractions, or []} "
+                                            "and/or {\"threshold\": 0.5-100}.")
+                return self._json(cam.set_detector(changes))
             if url.path == "/api/reference":
                 try:
                     cid = json.loads(body or b"{}").get("id")
