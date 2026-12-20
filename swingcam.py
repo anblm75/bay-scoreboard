@@ -902,8 +902,9 @@ class ClipStore:
 
     def prune(self):
         with self.lock:
+            # kept for good: the reference, favorites (☆) and clips saved by hand (the button)
             old = sorted((m for m in self.clips.values() if m.get("created_at") and not m.get("reference")
-                          and not m.get("favorite")),
+                          and not m.get("favorite") and m.get("trigger") != "manual"),
                          key=lambda m: m["created_at"], reverse=True)[self.keep:]
             for m in old:
                 del self.clips[m["id"]]
@@ -941,9 +942,10 @@ DEFAULTS = {
     "ffmpeg": "ffmpeg", "source": "", "camera": "", "video_size": "", "framerate": 120,
     "rotate": 0, "mirror": False, "buffer_seconds": 20, "pre_seconds": 2.0, "post_seconds": 1.5,
     "trigger": "both", "motion_threshold": 4.0, "motion_fps": 120, "keep_practice": True,
-    "keep_clips": 200, "clips_dir": "local/swingcam", "max_height": 0,
+    "keep_clips": 5, "clips_dir": "local/swingcam", "max_height": 0,
     "encode": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"],
     "shot_lag_seconds": 0.5, "match_before": 6.0, "match_after": 2.0, "motion_zone": [],
+    "motion_gap": 1,
 }
 
 
@@ -964,7 +966,7 @@ def clean_zone(z):
 
 def clean_detector(d):
     """Changes to the swing detector from the page: the zone and the threshold. None if not valid."""
-    if not isinstance(d, dict) or not d or set(d) - {"zone", "threshold"}:
+    if not isinstance(d, dict) or not d or set(d) - {"zone", "threshold", "gap"}:
         return None
     out = {}
     try:
@@ -977,6 +979,11 @@ def clean_detector(d):
         if isinstance(t, bool) or not isinstance(t, (int, float)) or not 0.5 <= t <= 100:
             return None
         out["threshold"] = round(float(t), 2)
+    if "gap" in d:
+        g = d["gap"]
+        if isinstance(g, bool) or not isinstance(g, int) or not 1 <= g <= 12:
+            return None
+        out["gap"] = g
     return out
 
 
@@ -1007,7 +1014,11 @@ class SwingCam:
         self.encoder = encoder
         self.camera = None
         self.feed = None
-        self.prev_grey = None
+        # motion_gap: compare each frame with the one this many frames before. At 120 fps one
+        # frame apart a golfer who fills little of the zone moves too little to stand out from
+        # the sensor's noise; a few frames apart the swing grows and the noise does not.
+        self.gap = max(1, min(12, int(self.s.get("motion_gap", 1))))
+        self.greys = collections.deque(maxlen=self.gap + 1)
         self.recent_energy = collections.deque(maxlen=3)
         self.lock = threading.Lock()
         self.jobs = []                          # clips waiting for their post-impact frames
@@ -1032,6 +1043,9 @@ class SwingCam:
             self.s["motion_zone"] = []
         if "threshold" in saved:
             self.detector.threshold = saved["threshold"]
+        if "gap" in saved:
+            self.gap = saved["gap"]
+            self.greys = collections.deque(maxlen=self.gap + 1)
         threading.Thread(target=self._worker, daemon=True, name="swingcam-clips").start()
 
     # inputs
@@ -1039,7 +1053,8 @@ class SwingCam:
         self.ring.add(t, jpeg)
 
     def on_motion(self, t, grey):
-        prev, self.prev_grey = self.prev_grey, grey
+        self.greys.append(grey)
+        prev = self.greys[0] if len(self.greys) > self.gap else None
         if prev is not None and len(prev) == len(grey):
             # per 1/60 s, so the threshold means the same whatever motion_fps is
             e = motion_energy(prev, grey) * float(self.s["motion_fps"]) / 60
@@ -1212,19 +1227,23 @@ class SwingCam:
             new_zone = "zone" in changes and changes["zone"] != self.s["motion_zone"]
             if new_zone:
                 self.s["motion_zone"] = changes["zone"]
-            saved = {"zone": self.s["motion_zone"], "threshold": self.detector.threshold}
+            if "gap" in changes and changes["gap"] != self.gap:
+                self.gap = changes["gap"]
+                self.greys = collections.deque(self.greys, maxlen=self.gap + 1)
+            saved = {"zone": self.s["motion_zone"], "threshold": self.detector.threshold, "gap": self.gap}
         Path(self.s["clips_dir"]).mkdir(parents=True, exist_ok=True)
         tmp = self.detector_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(saved), encoding="utf-8")
         os.replace(tmp, self.detector_file)
         if new_zone:
             # a different picture: the room's noise floor and the last frame no longer apply
-            self.prev_grey = None
+            self.greys.clear()
             self.recent_energy.clear()
             self.detector.floor, self.detector.burst = None, None
             if self.camera:
                 self.camera.restart()
-        log("swing detector: zone %s, threshold %g" % (saved["zone"] or "whole picture", saved["threshold"]))
+        log("swing detector: zone %s, threshold %g, gap %d" % (saved["zone"] or "whole picture",
+                                                               saved["threshold"], saved["gap"]))
         return saved
 
     def status(self):
@@ -1240,7 +1259,7 @@ class SwingCam:
             "motion": {"level": round(self.detector.level(now - 0.5), 2),
                        "peak": round(self.detector.level(now - 5.0), 2),
                        "threshold": self.detector.threshold, "swings": self.swings_seen,
-                       "zone": list(self.s["motion_zone"])},
+                       "zone": list(self.s["motion_zone"]), "gap": self.gap},
             "shots": {"state": self.feed.state if self.feed else "off"},
             "trigger": self.trigger, "rotate": int(self.s["rotate"]) % 360, "mirror": bool(self.s["mirror"]),
             "saving": len(self.jobs),

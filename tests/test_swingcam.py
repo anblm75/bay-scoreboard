@@ -193,6 +193,24 @@ class Matching(unittest.TestCase):
         time.sleep(0.2)
         self.assertIn(first, [c["id"] for c in cam.store.recent()])
 
+    def test_clips_saved_by_hand_are_kept(self):
+        cam, now = self.make(keep_clips=1)
+        cid = cam.capture_now(1.0)
+        self.wait(cam, 1)
+        for k in range(2):
+            cam._swing(now - 3 + k * 0.6, 9)
+        for _ in range(60):
+            if len([c for c in cam.store.recent() if c.get("status") == "ready"]) >= 2 and not cam.jobs:
+                break
+            time.sleep(0.05)
+        time.sleep(0.2)
+        ids = [c["id"] for c in cam.store.recent()]
+        self.assertIn(cid, ids)
+        self.assertEqual(len(ids), 2)       # the hand-saved clip and the newest swing
+
+    def test_five_swings_kept_by_default(self):
+        self.assertEqual(swingcam.DEFAULTS["keep_clips"], 5)
+
     def test_old_clips_go_but_not_the_reference(self):
         cam, now = self.make(keep_clips=2)
         cam._swing(now - 3, 9)
@@ -418,7 +436,8 @@ class Zone(unittest.TestCase):
     def test_clean_detector(self):
         self.assertEqual(swingcam.clean_detector({"threshold": 6}), {"threshold": 6.0})
         self.assertEqual(swingcam.clean_detector({"zone": []}), {"zone": []})
-        for bad in ({}, {"threshold": 0}, {"threshold": True}, {"zone": [0, 0, 2, 2]}, {"other": 1}, []):
+        self.assertEqual(swingcam.clean_detector({"gap": 4}), {"gap": 4})
+        for bad in ({"gap": 0}, {"gap": 2.5}, {"gap": True}, {}, {"threshold": 0}, {"threshold": True}, {"zone": [0, 0, 2, 2]}, {"other": 1}, []):
             self.assertIsNone(swingcam.clean_detector(bad))
 
     def test_motion_filters(self):
@@ -438,11 +457,31 @@ class Zone(unittest.TestCase):
         try:
             cam = swingcam.SwingCam(dict(clips_dir=d))
             out = cam.set_detector({"zone": [0.3, 0.1, 0.4, 0.8], "threshold": 2.5})
-            self.assertEqual(out, {"zone": [0.3, 0.1, 0.4, 0.8], "threshold": 2.5})
+            self.assertEqual(out, {"zone": [0.3, 0.1, 0.4, 0.8], "threshold": 2.5, "gap": 1})
             self.assertEqual(cam.status()["motion"]["zone"], [0.3, 0.1, 0.4, 0.8])
             again = swingcam.SwingCam(dict(clips_dir=d))
             self.assertEqual((again.s["motion_zone"], again.detector.threshold), ([0.3, 0.1, 0.4, 0.8], 2.5))
             self.assertIn("peak", again.status()["motion"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+class Gap(unittest.TestCase):
+    def test_a_wider_gap_compares_with_an_older_frame(self):
+        d = tempfile.mkdtemp()
+        try:
+            n = swingcam.MOTION_W * swingcam.MOTION_H
+            frames = [bytes([v]) * (n // 2) + bytes([0]) * (n - n // 2) for v in (0, 10, 20, 30, 40, 50, 60)]
+            got = {}
+            for gap in (1, 3):
+                cam = swingcam.SwingCam(dict(clips_dir=d, motion_gap=gap, motion_fps=60))
+                fed = []
+                cam.detector.feed = lambda t, e, fed=fed: fed.append(e)
+                for i, f in enumerate(frames):
+                    cam.on_motion(i / 60, f)
+                got[gap] = fed
+            self.assertTrue(got[1] and got[3])
+            self.assertGreater(max(got[3]), 2 * max(got[1]))
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
