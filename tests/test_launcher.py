@@ -4,6 +4,8 @@
 """
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -131,6 +133,22 @@ class Launching(Env):
         self.assertIn("--window-position=3840,0", apps[1])
         self.assertEqual(pc.started[-1][0], str(self.gspro))     # GSPro last
 
+    def test_swing_camera_is_started_through_the_bay_ops_panel(self):
+        # bay-ops' session start leaves the swing camera out: the launcher asks the panel for it.
+        cam = cfg.get("swingcam.port")
+        cfg.CFG["launcher"].update({"wait_for": ["server", "swingcam"], "others_wait": 0})
+        pc = FakePC(up={SB}, gspro_running=True)
+        real_post = pc.post
+
+        def post(url, body):
+            if url.endswith("/api/service/start"):
+                pc.up.add(cam)
+            return real_post(url, body)
+        pc.post = post
+        st = launcher.Launch("play", pc).run()
+        self.assertIn(("http://127.0.0.1:7481/api/service/start", {"key": "swingcam"}), pc.posts)
+        self.assertEqual(st["steps"][0]["state"], "done", st)
+
     def test_second_launch_only_switches_the_mode(self):
         url = "http://127.0.0.1:%d/floor" % SB
         pc = FakePC(up={SB}, lines=["chrome.exe chrome --kiosk --app=%s" % url], gspro_running=True)
@@ -189,6 +207,37 @@ class Window(Env):
             self.assertTrue(app.launch.ok)
         finally:
             app.server.shutdown()
+
+
+class StartingPrograms(unittest.TestCase):
+    """bay-ops' start_managed.bat must run when the launcher is pythonw (the desktop shortcut)."""
+
+    def test_console_child_gets_no_std_handles(self):
+        # Passing stdin alone made Windows hand the child pythonw's null stdout/stderr: cmd quit at once.
+        for is_win in ((True, False) if os.name == "nt" else (False,)):     # STARTUPINFO is Windows-only
+            kw = launcher.start_kwargs(console=True, is_win=is_win)
+            for h in ("stdin", "stdout", "stderr"):
+                self.assertNotIn(h, kw)
+
+    def test_windowless_child_has_every_handle_on_devnull(self):
+        kw = launcher.start_kwargs(console=False, is_win=False)
+        for h in ("stdin", "stdout", "stderr"):
+            self.assertEqual(kw[h], subprocess.DEVNULL)
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("pythonw"), "Windows with pythonw only")
+    def test_bat_runs_from_pythonw_with_no_std_handles(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            (t / "svc.bat").write_text('@echo off\necho hi\necho ran> "%~dp0ran.txt"\n')
+            (t / "go.py").write_text(
+                "import sys, time\nsys.path.insert(0, %r)\nimport launcher\n"
+                "p = launcher.PC().start(['cmd', '/c', %r], cwd=%r, console=True)\n"
+                "p.wait(20)\n" % (str(Path(launcher.__file__).parent), str(t / "svc.bat"), str(t)))
+            # DETACHED_PROCESS and no std handles: what Explorer gives the Golf Sim shortcut.
+            si = subprocess.STARTUPINFO()
+            subprocess.run([shutil.which("pythonw"), str(t / "go.py")], startupinfo=si, close_fds=True,
+                           creationflags=subprocess.DETACHED_PROCESS, timeout=30)
+            self.assertTrue((t / "ran.txt").exists(), "start_managed.bat-style script did not run")
 
 
 if __name__ == "__main__":
