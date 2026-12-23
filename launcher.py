@@ -36,6 +36,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+if sys.stdout is None and __name__ == "__main__":   # pythonw: keep a log, before anything can fail
+    (Path(__file__).resolve().parent / "local").mkdir(exist_ok=True)
+    sys.stdout = sys.stderr = open(Path(__file__).resolve().parent / "local" / "launcher.log", "a",
+                                   encoding="utf-8", buffering=1)
+    print("[launcher] started %s" % time.strftime("%Y-%m-%d %H:%M:%S"), flush=True)
+
 import scoreboard_config as cfg
 import webguard
 
@@ -170,6 +176,29 @@ def find_exe(configured, guesses, which=None):
     return shutil.which(which) if which else None
 
 
+def start_kwargs(console=False, is_win=None):
+    """Popen arguments for a program the launcher starts.
+
+    console=True (bay-ops' start_managed.bat): its own minimised console, and no std handles
+    passed at all, so it uses that console's. Passing only stdin used to hand the child the
+    launcher's stdout and stderr, and under pythonw (the desktop shortcut) those are null:
+    cmd.exe then quits at once with exit code 1 and nothing starts.
+    console=False (Chrome, GSPro): no window, every std handle on the null device."""
+    is_win = IS_WIN if is_win is None else is_win
+    if console:
+        kw = {}
+        if is_win:
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 7                               # SW_SHOWMINNOACTIVE
+            kw.update(creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=si)
+        return kw
+    kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if is_win:
+        kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+    return kw
+
+
 class PC:
     """What a launch does to this computer."""
 
@@ -196,17 +225,7 @@ class PC:
                    for line in self.command_lines())
 
     def start(self, args, cwd=None, console=False):
-        kw = {}
-        if IS_WIN:
-            kw["creationflags"] = subprocess.CREATE_NEW_CONSOLE if console else subprocess.CREATE_NO_WINDOW
-            if console:                                      # its own window, minimised
-                si = subprocess.STARTUPINFO()
-                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                si.wShowWindow = 7                           # SW_SHOWMINNOACTIVE
-                kw["startupinfo"] = si
-        return subprocess.Popen(args, cwd=cwd, stdin=subprocess.DEVNULL,
-                                stdout=None if console else subprocess.DEVNULL,
-                                stderr=None if console else subprocess.DEVNULL, **kw)
+        return subprocess.Popen(args, cwd=cwd, **start_kwargs(console))
 
     def stop(self, proc):
         if proc is None or proc.poll() is not None:
@@ -341,6 +360,19 @@ class Launch:
         if not self.pc.port_open(sb_port):
             return "fail", "The scoreboard didn't start (port %d). Is bay-ops running?" % sb_port
         missing = sorted(set(ports) - up)
+        if "swingcam" in missing:
+            # bay-ops' session start has a fixed service list without the swing camera: ask its panel
+            try:
+                self.pc.post("http://127.0.0.1:%d/api/service/start" % int(setting("ops_port", 7481)),
+                             {"key": "swingcam"})
+                for _ in range(int(setting("swingcam_wait", 15))):
+                    if self.pc.port_open(ports["swingcam"]):
+                        missing.remove("swingcam")
+                        break
+                    self._set("services", "run", "Starting the swing camera")
+                    self.pc.sleep(1)
+            except Exception:
+                pass
         word = "Started" if started else "Already running"
         if missing:
             return "warn", "%s, but not answering: the %s" % (word, ", ".join(SERVICE_NAMES.get(n, n) for n in missing))
@@ -586,4 +618,13 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:                            # pythonw shows nothing: put the reason in the log
+        import traceback
+        if sys.stderr is None:
+            LOCAL.mkdir(exist_ok=True)
+            sys.stderr = open(LOCAL / "launcher.log", "a", encoding="utf-8")
+        print("[launcher] crashed %s" % time.strftime("%Y-%m-%d %H:%M:%S"), file=sys.stderr)
+        traceback.print_exc()
+        raise
