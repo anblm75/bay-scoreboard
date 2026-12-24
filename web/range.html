@@ -33,6 +33,14 @@ a { color: inherit; }
        background: rgba(255,255,255,.10); color: var(--text); text-decoration: none; }
 .btn:hover { background: rgba(255,255,255,.17); }
 .btn.on { background: var(--sun); color: #2b2205; }
+/* who's hitting (RangeData.golferPicker) */
+.golfer-picker { display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,.08); border-radius: 12px; padding: 4px 6px 4px 12px; }
+.golfer-picker .gp-l { font-size: 13px; color: var(--text3); }
+.golfer-picker select, .golfer-picker input { font: inherit; font-size: 15px; font-weight: 600; border: none; border-radius: 9px; padding: 6px 10px; background: var(--paper); color: var(--ink); max-width: 14em; }
+.golfer-picker .gp-new { display: inline-flex; gap: 6px; }
+.golfer-picker .gp-new[hidden] { display: none; }
+.golfer-picker button { font: inherit; font-size: 14px; font-weight: 600; border: none; border-radius: 9px; padding: 6px 10px; background: var(--sun); color: #2b2205; cursor: pointer; }
+.golfer-picker .gp-x { background: rgba(255,255,255,.15); color: var(--text); }
 .seg { display: inline-flex; background: rgba(255,255,255,.08); border-radius: 12px; padding: 3px; }
 .seg .btn { background: none; padding: 7px 14px; }
 .seg .btn.on { background: var(--paper); color: var(--ink); }
@@ -101,6 +109,7 @@ td.cam { color: var(--green); font-size: 13px; }
   <span class="sub" id="since"></span>
   <span class="msg" id="msg"></span>
   <div class="spacer"></div>
+  <div id="golfer"></div>
   <div class="seg" title="Play: the round. Range: practice stats on the floor and the swing camera on the TV">
     <button class="btn" data-mode="play" onclick="switchMode('play')">Play</button>
     <button class="btn" data-mode="range" onclick="switchMode('range')">Range</button>
@@ -347,6 +356,8 @@ fetch('/config', { cache: 'no-store' }).then(r => r.json()).then(cfg => {
   document.querySelectorAll('#speedbar button').forEach(b => b.classList.toggle('on', Number(b.dataset.s) === speed));
   pollCamera().then(render);
 }).catch(() => {});
+// who's hitting: a change starts their own session, and the "Usual" column is theirs
+RangeData.golferPicker($('golfer'), () => { selected = null; lastNewest = null; refresh(); refreshUsual(); });
 refresh();
 refreshUsual();
 setInterval(refresh, 2000);

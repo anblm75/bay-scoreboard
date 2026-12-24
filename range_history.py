@@ -13,6 +13,13 @@ for each session and each club hit in it, is what is worth looking back on:
                draws, fades, hooks and slices
     swing      the swing camera's tempo (backswing : downswing), and the ★ favorite swings
     session    when, how many balls, and a note ("worked on takeaway")
+    golfer     who was hitting: each golfer has a history and averages of their own
+
+Golfers are made and picked on the iPad's Range tab, the range page or the history page (POST
+/range/golfers, /range/golfer). Picking who's hitting starts a new session, so one session is
+always one golfer. Sessions saved before golfers existed, or with nobody picked, are
+"unassigned"; any session can be given to a golfer afterwards. Deleting a golfer keeps their
+sessions, unassigned.
 
 A session is saved while it is hit, so nothing is lost if the PC goes off: the summary of the
 session on screen is rewritten whenever a shot arrives (and once more a little after, when the
@@ -42,7 +49,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     clubs TEXT NOT NULL,               -- JSON: [per-club summary, in bag order]
     updated_at REAL
 );
+CREATE TABLE IF NOT EXISTS golfers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL COLLATE NOCASE,
+    created_at REAL
+);
 """
+NAME_MAX = 30
 
 
 def _mean(xs):
@@ -168,6 +181,8 @@ class History:
         try:
             con.row_factory = sqlite3.Row
             con.executescript(SCHEMA)
+            if "golfer_id" not in {r[1] for r in con.execute("PRAGMA table_info(sessions)")}:
+                con.execute("ALTER TABLE sessions ADD COLUMN golfer_id INTEGER")    # older files
             with con:
                 yield con
         finally:
@@ -183,9 +198,9 @@ class History:
         except Exception:
             return []
 
-    def save(self, key, shots, clips=None):
-        """Write (or rewrite) the summary of the session named `key`. Returns its id, or None
-        when it has too few balls to keep."""
+    def save(self, key, shots, clips=None, golfer=None):
+        """Write (or rewrite) the summary of the session named `key`, hit by golfer id `golfer`
+        (None: nobody picked). Returns its id, or None when it has too few balls to keep."""
         shots = [s for s in shots if not s.get("mouse")]
         if not key or len(shots) < MIN_BALLS:
             return None
@@ -196,15 +211,18 @@ class History:
             row = con.execute("SELECT id, started_at FROM sessions WHERE key = ?", (key,)).fetchone()
             started = min([t for t in [row["started_at"] if row else None, *seen] if t] or [now])
             ended = max(seen) if seen else now
-            if row:
+            if row:      # the golfer stays as saved first (or as assigned since)
                 con.execute("UPDATE sessions SET started_at=?, ended_at=?, balls=?, clubs=?, updated_at=? WHERE id=?",
                             (started, ended, len(shots), json.dumps(clubs), now, row["id"]))
                 return row["id"]
-            cur = con.execute("INSERT INTO sessions (key, started_at, ended_at, balls, clubs, updated_at)"
-                              " VALUES (?, ?, ?, ?, ?, ?)", (key, started, ended, len(shots), json.dumps(clubs), now))
+            if golfer is not None and not con.execute("SELECT 1 FROM golfers WHERE id = ?", (golfer,)).fetchone():
+                golfer = None
+            cur = con.execute("INSERT INTO sessions (key, started_at, ended_at, balls, clubs, updated_at, golfer_id)"
+                              " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                              (key, started, ended, len(shots), json.dumps(clubs), now, golfer))
             return cur.lastrowid
 
-    def offer(self, key, shots):
+    def offer(self, key, shots, golfer=None):
         """The range page's newest view of the session: saved in the background when a shot was
         added, and once more 40 s later (the swing camera's tempo takes a few seconds)."""
         n = sum(1 for s in shots if not s.get("mouse"))
@@ -212,7 +230,7 @@ class History:
         now = time.time()
         if last and last[0] == n and (last[2] or now - last[1] < 40):
             return
-        self.pending = (key, list(shots), n)
+        self.pending = (key, list(shots), n, golfer)
         if self.thread is None or not self.thread.is_alive():
             self.thread = threading.Thread(target=self._saver, daemon=True)
             self.thread.start()
@@ -225,10 +243,10 @@ class History:
             job, self.pending = self.pending, None
             if not job:
                 continue
-            key, shots, n = job
+            key, shots, n, golfer = job
             prev = self.saved.get(key)
             try:
-                self.save(key, shots)
+                self.save(key, shots, golfer=golfer)
             except (sqlite3.Error, OSError):
                 continue
             # a second write, a little after the last shot, picks up its tempo; then rest
@@ -238,15 +256,75 @@ class History:
     @staticmethod
     def _row(r):
         return {"id": r["id"], "key": r["key"], "started_at": r["started_at"], "ended_at": r["ended_at"],
-                "balls": r["balls"], "note": r["note"] or "", "clubs": json.loads(r["clubs"])}
+                "balls": r["balls"], "note": r["note"] or "", "clubs": json.loads(r["clubs"]),
+                "golfer": r["golfer_id"]}
 
-    def sessions(self, days=None):
-        """The saved sessions, newest first; only the last `days` days when given."""
+    def sessions(self, days=None, golfer="all"):
+        """The saved sessions, newest first; only the last `days` days when given. golfer: "all",
+        None for the unassigned ones, or a golfer's id."""
         since = time.time() - days * 86400 if days else 0
+        sql, args = "SELECT * FROM sessions WHERE COALESCE(ended_at, started_at, 0) >= ?", [since]
+        if golfer is None:
+            sql += " AND golfer_id IS NULL"
+        elif golfer != "all":
+            sql += " AND golfer_id = ?"
+            args.append(golfer)
         with self.lock, self._db() as con:
-            rows = con.execute("SELECT * FROM sessions WHERE COALESCE(ended_at, started_at, 0) >= ?"
-                               " ORDER BY started_at DESC, id DESC", (since,)).fetchall()
+            rows = con.execute(sql + " ORDER BY started_at DESC, id DESC", args).fetchall()
         return [self._row(r) for r in rows]
+
+    def assign(self, sid, golfer):
+        """Give a session to a golfer (None: unassigned)."""
+        with self.lock, self._db() as con:
+            if golfer is not None and not con.execute("SELECT 1 FROM golfers WHERE id = ?", (golfer,)).fetchone():
+                raise ValueError("no such golfer")
+            return con.execute("UPDATE sessions SET golfer_id = ? WHERE id = ?", (golfer, sid)).rowcount > 0
+
+    # ── golfers ──
+    @staticmethod
+    def _name(name):
+        name = " ".join(str(name or "").split())
+        if not name or len(name) > NAME_MAX:
+            raise ValueError("a golfer's name is 1 to %d characters" % NAME_MAX)
+        return name
+
+    def golfers(self):
+        """Every golfer, by name, with how much they have saved."""
+        with self.lock, self._db() as con:
+            rows = con.execute(
+                "SELECT g.id, g.name, g.created_at, COUNT(s.id) AS sessions, COALESCE(SUM(s.balls), 0) AS balls,"
+                " MAX(s.started_at) AS last_at FROM golfers g LEFT JOIN sessions s ON s.golfer_id = g.id"
+                " GROUP BY g.id ORDER BY g.name COLLATE NOCASE").fetchall()
+            un = con.execute("SELECT COUNT(*), COALESCE(SUM(balls), 0) FROM sessions WHERE golfer_id IS NULL").fetchone()
+        return {"golfers": [dict(r) for r in rows], "unassigned": {"sessions": un[0], "balls": un[1]}}
+
+    def golfer(self, gid):
+        with self.lock, self._db() as con:
+            r = con.execute("SELECT id, name FROM golfers WHERE id = ?", (gid,)).fetchone()
+        return dict(r) if r else None
+
+    def add_golfer(self, name):
+        name = self._name(name)
+        with self.lock, self._db() as con:
+            try:
+                cur = con.execute("INSERT INTO golfers (name, created_at) VALUES (?, ?)", (name, time.time()))
+            except sqlite3.IntegrityError:
+                raise ValueError("there is already a golfer called %s" % name)
+            return {"id": cur.lastrowid, "name": name}
+
+    def rename_golfer(self, gid, name):
+        name = self._name(name)
+        with self.lock, self._db() as con:
+            try:
+                return con.execute("UPDATE golfers SET name = ? WHERE id = ?", (name, gid)).rowcount > 0
+            except sqlite3.IntegrityError:
+                raise ValueError("there is already a golfer called %s" % name)
+
+    def delete_golfer(self, gid):
+        """The golfer goes; their sessions stay, unassigned."""
+        with self.lock, self._db() as con:
+            con.execute("UPDATE sessions SET golfer_id = NULL WHERE golfer_id = ?", (gid,))
+            return con.execute("DELETE FROM golfers WHERE id = ?", (gid,)).rowcount > 0
 
     def session(self, sid):
         with self.lock, self._db() as con:
@@ -268,6 +346,7 @@ def seed_demo(history, clubs_of, days=42, sessions=9):
     if history.sessions():
         return
     rng = random.Random(11)
+    golfers = [history.add_golfer("Kevin")["id"], history.add_golfer("Guest")["id"]]
     bag = [(0, 150, 12.5, 2700, 240, 106), (16, 118, 16.5, 5600, 168, 86), (21, 100, 21, 7600, 140, 77),
            (22, 92, 25, 8700, 122, 72)]
     now = time.time()
@@ -290,6 +369,6 @@ def seed_demo(history, clubs_of, days=42, sessions=9):
         clips = [{"id": "demo-%d-%d" % (k, i), "impact_at": s["seen_at"] - 3, "status": "ready",
                   "favorite": i == 4, "analysis": {"tempo": {"ratio": round(rng.gauss(3.0, 0.2), 1)}}}
                  for i, s in enumerate(shots) if i % 2 == 0]
-        sid = history.save("demo-past-%d" % k, shots, clips)
+        sid = history.save("demo-past-%d" % k, shots, clips, golfer=None if k < 2 else golfers[k % 3 == 0])
         if k in (2, 6) and sid:
             history.set_note(sid, ["Worked on takeaway", "Ball position for the driver"][k == 6])

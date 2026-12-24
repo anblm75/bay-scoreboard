@@ -98,6 +98,75 @@ class Saving(unittest.TestCase):
         self.assertGreater(len(self.h.sessions()), 5)
 
 
+class Golfers(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.h = rh.History(Path(self.dir.name) / "history.sqlite")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_each_golfer_has_their_own_sessions(self):
+        kev, guest = self.h.add_golfer("Kevin")["id"], self.h.add_golfer(" Guest  one ")["id"]
+        self.assertEqual(self.h.golfer(guest)["name"], "Guest one")
+        a = self.h.save("a", [shot(i) for i in range(3)], clips=[], golfer=kev)
+        b = self.h.save("b", [shot(i) for i in range(3)], clips=[], golfer=guest)
+        old = self.h.save("old", [shot(i) for i in range(3)], clips=[])
+        self.assertEqual([s["id"] for s in self.h.sessions(golfer=kev)], [a])
+        self.assertEqual([s["id"] for s in self.h.sessions(golfer=None)], [old])
+        self.assertEqual(len(self.h.sessions()), 3)
+        g = {x["name"]: x for x in self.h.golfers()["golfers"]}
+        self.assertEqual((g["Kevin"]["sessions"], g["Kevin"]["balls"]), (1, 3))
+        self.assertEqual(self.h.golfers()["unassigned"]["sessions"], 1)
+        # a rewrite keeps the golfer; assigning moves it
+        self.h.save("b", [shot(i) for i in range(4)], clips=[], golfer=kev)
+        self.assertEqual(self.h.session(b)["golfer"], guest)
+        self.assertTrue(self.h.assign(old, kev))
+        self.assertEqual(len(self.h.sessions(golfer=kev)), 2)
+        with self.assertRaises(ValueError):
+            self.h.assign(old, 999)
+
+    def test_names(self):
+        self.h.add_golfer("Kevin")
+        with self.assertRaises(ValueError):
+            self.h.add_golfer("kevin")          # the same name, any case
+        with self.assertRaises(ValueError):
+            self.h.add_golfer("   ")
+        with self.assertRaises(ValueError):
+            self.h.add_golfer("x" * 31)
+
+    def test_deleting_a_golfer_keeps_their_sessions(self):
+        kev = self.h.add_golfer("Kevin")["id"]
+        sid = self.h.save("a", [shot(i) for i in range(3)], clips=[], golfer=kev)
+        self.assertTrue(self.h.delete_golfer(kev))
+        self.assertIsNone(self.h.session(sid)["golfer"])
+
+    def test_an_old_file_gets_the_golfer_column(self):
+        import sqlite3
+        path = Path(self.dir.name) / "old.sqlite"
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE NOT NULL,"
+                    " started_at REAL, ended_at REAL, balls INTEGER, note TEXT DEFAULT '', clubs TEXT NOT NULL, updated_at REAL)")
+        con.execute("INSERT INTO sessions (key, started_at, ended_at, balls, clubs) VALUES ('k', 1, 2, 3, '[]')")
+        con.commit(); con.close()
+        h = rh.History(path)
+        [s] = h.sessions()
+        self.assertIsNone(s["golfer"])                   # kept, unassigned
+
+    def test_picking_who_is_hitting_starts_their_session(self):
+        r = range_data.Range(None, Path(self.dir.name) / "s.json", demo=True, history=self.h)
+        kev = self.h.add_golfer("Kevin")["id"]
+        self.assertTrue(r.shots()["shots"])
+        self.assertEqual(r.set_golfer(kev)["golfer"]["name"], "Kevin")
+        out = r.shots()
+        self.assertEqual(out["shots"], [])               # a new session for Kevin
+        self.assertEqual(out["golfer"]["id"], kev)
+        with self.assertRaises(ValueError):
+            r.set_golfer(999)
+        self.h.delete_golfer(kev)
+        self.assertIsNone(r.shots()["golfer"])
+
+
 class ClubData(unittest.TestCase):
     def test_found_in_a_club_data_object(self):
         out = range_data.club_data({"ClubData": {"Speed": 85.5, "Path": -2.1, "FaceToTarget": 1.0}}, {})
@@ -113,7 +182,7 @@ class RangeSavesItsSession(unittest.TestCase):
         offered = []
 
         class Fake:
-            def offer(self, key, shots):
+            def offer(self, key, shots, golfer=None):
                 offered.append((key, len(shots)))
 
         with tempfile.TemporaryDirectory() as d:

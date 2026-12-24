@@ -121,7 +121,7 @@ const F = RangeData.f;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const EMBEDDED = window.parent !== window;     // inside the TV tab, which switches modes itself
 let data = null, SC = null, speed = 0.25, idle = 'replay', clipShown = null, loop = false, played = null;
-let view = { chart: 'club', tv: 'live' }, usual = new Map();
+let view = { chart: 'club', tv: 'live' }, usual = new Map(), usualFor;
 
 // This session's carry against the usual (the saved sessions of the last 30 days): "158 ▲3".
 function usualCell(c) {
@@ -130,7 +130,9 @@ function usualCell(c) {
   const d = c.carry != null ? Math.round(c.carry - u.carry) : 0;
   return `${Math.round(u.carry)}${d ? ` <span style="color:${d > 0 ? '#1f7a52' : '#d0342c'}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>` : ''}`;
 }
-async function refreshUsual() { try { usual = await RangeData.usual(30); show(); } catch { /* no history yet */ } }
+async function refreshUsual() {
+  try { usualFor = data?.golfer?.id ?? null; usual = await RangeData.usual(30); show(); } catch { /* no history yet */ }
+}
 // The iPad's choices: the landing chart's club or all clubs, and the practice history over the TV.
 async function refreshView() {
   try {
@@ -147,6 +149,9 @@ async function refreshView() {
 // ── the numbers ──
 function show(d) {
   if (d) data = d;
+  // the usual is the golfer hitting's own: fetched again when someone else is picked
+  const who = data?.golfer?.id ?? null;
+  if (d && usualFor !== undefined && who !== usualFor) { usualFor = who; refreshUsual(); }
   const shots = (data?.shots || []).filter(s => !s.mouse);
   const last = shots[shots.length - 1];
   const clubs = RangeData.byClub(shots);
@@ -168,7 +173,7 @@ function show(d) {
       <div><div class="l">Spin axis</div><div class="v">${F.dir(last.axis_deg)}</div></div>
     </div>`;
 
-  $('session').innerHTML = `<h2><span>This session</span><b>${shots.length} ${shots.length === 1 ? 'ball' : 'balls'}</b></h2>` +
+  $('session').innerHTML = `<h2><span>${data?.golfer ? esc(data.golfer.name) + "'s session" : 'This session'}</span><b>${shots.length} ${shots.length === 1 ? 'ball' : 'balls'}</b></h2>` +
     (!clubs.length ? '<div class="empty">Averages by club build up as you hit.</div>' : `
     <table><tr><th>Club</th><th>Balls</th><th>Carry</th>${usual.size ? '<th title="Your average over the last 30 days of saved sessions">Usual</th>' : ''}<th>Total</th><th>Ball</th><th>Offline</th></tr>
     ${clubs.map(c => `<tr class="${c.club === last?.club ? 'on' : ''}">
