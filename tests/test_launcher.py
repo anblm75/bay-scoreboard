@@ -22,9 +22,12 @@ import launcher  # noqa: E402
 import scoreboard_config as cfg  # noqa: E402
 
 SCREENS = [
-    {"number": 1, "x": 0, "y": 0, "width": 1920, "height": 1080, "primary": True, "model": "Hitting projector"},
-    {"number": 2, "x": 1920, "y": 0, "width": 1920, "height": 1080, "primary": False, "model": "Floor projector"},
-    {"number": 3, "x": 3840, "y": 0, "width": 3840, "height": 2160, "primary": False, "model": "TV"},
+    {"number": 1, "x": 0, "y": 0, "width": 1920, "height": 1080, "primary": True, "model": "Hitting projector",
+     "id": "BNQ6804"},
+    {"number": 2, "x": 1920, "y": 0, "width": 1920, "height": 1080, "primary": False, "model": "Floor projector",
+     "id": "HSI0001"},
+    {"number": 3, "x": 3840, "y": 0, "width": 3840, "height": 2160, "primary": False, "model": "TV",
+     "id": "BBY3942"},
 ]
 SB = cfg.get("server.port")
 
@@ -34,14 +37,22 @@ class FakePC:
         self.up = set(up)
         self.lines = list(lines)
         self.gspro_running = gspro_running
-        self.started, self.posts = [], []
+        self.started, self.posts, self.placed = [], [], []
         self.on_start = None
+        self.place_result = ""
 
     def port_open(self, port, timeout=0.5):
         return port in self.up
 
     def command_lines(self):
         return self.lines
+
+    def processes(self):
+        return [(1000 + i, l) for i, l in enumerate(self.lines)]
+
+    def place_window(self, pids, display):
+        self.placed.append((pids, display["number"]))
+        return self.place_result
 
     def running(self, exe):
         return self.gspro_running
@@ -103,6 +114,17 @@ class Screens(Env):
         self.assertIsNone(r("9", SCREENS))
         self.assertIsNone(r("auto", SCREENS[:1]))          # only the main screen: never over GSPro
 
+    def test_screens_are_kept_by_monitor_id_not_windows_number(self):
+        # Saved as screen 2 (the floor projector); after a restart Windows numbers it 1: the page follows it.
+        self.assertEqual(launcher.screen_key("2", SCREENS), "HSI0001")
+        self.assertEqual(launcher.screen_key("auto", SCREENS), "auto")
+        renumbered = [dict(SCREENS[1], number=1), dict(SCREENS[0], number=2), SCREENS[2]]
+        self.assertEqual(launcher.resolve_display("HSI0001", renumbered)["x"], 1920)
+        self.assertEqual(launcher.resolve_display("hsi0001", renumbered)["number"], 1)
+        self.assertIsNone(launcher.resolve_display("XYZ9999", renumbered))   # unplugged: left closed
+        no_ids = [{k: v for k, v in d.items() if k != "id"} for d in SCREENS]
+        self.assertEqual(launcher.screen_key("2", no_ids), "2")              # no ID to keep: the number
+
     def test_saved_choice_wins(self):
         self.assertEqual(launcher.windows_wanted()["tv"]["display"], "off")
         launcher.save_screens({"tv": 3, "floor": "2"})
@@ -159,6 +181,17 @@ class Launching(Env):
         self.assertIn("already open", st["steps"][2]["detail"])
         self.assertNotIn("/range/session", "".join(u for u, _ in pc.posts))
 
+    def test_an_open_page_is_brought_back_onto_its_screen(self):
+        # minimised, or left on another screen after Windows renumbered them: restored, not skipped
+        launcher.save_screens({"floor": "HSI0001", "tv": "off"})
+        url = "http://127.0.0.1:%d/floor" % SB
+        pc = FakePC(up={SB}, lines=["chrome.exe chrome --kiosk --app=%s" % url], gspro_running=True)
+        pc.place_result = "restored and moved"
+        st = launcher.Launch("play", pc).run()
+        self.assertEqual(pc.started, [])
+        self.assertEqual(pc.placed, [([1000], 2)])
+        self.assertIn("Floor already open (restored and moved to screen 2)", st["steps"][2]["detail"])
+
     def test_floor_opened_by_bay_ops_on_another_host_name_counts(self):
         pc = FakePC(up={SB}, lines=['chrome.exe "chrome" --app="http://192.168.4.83:%d/floor"' % SB],
                     gspro_running=True)
@@ -197,6 +230,7 @@ class Window(Env):
             self.assertEqual(s["windows"]["floor"]["resolved"], 3)
             s = post("/screens", {"floor": "2", "tv": "3", "evil": "x"})
             self.assertEqual((s["windows"]["floor"]["resolved"], s["windows"]["tv"]["resolved"]), (2, 3))
+            self.assertEqual(launcher.load_saved()["displays"], {"floor": "HSI0001", "tv": "BBY3942"})
             with self.assertRaises(urllib.error.HTTPError):
                 post("/launch", {"mode": "golf"})
             post("/launch", {"mode": "play"})

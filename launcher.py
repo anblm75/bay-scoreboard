@@ -101,11 +101,15 @@ def _win_displays():
             r = mi.rcMonitor
             dd = DISPLAY_DEVICEW()
             dd.cb = ctypes.sizeof(dd)
-            model = dd.DeviceString if user32.EnumDisplayDevicesW(mi.szDevice, 0, ctypes.byref(dd), 0) else ""
+            model, mon_id = "", ""
+            if user32.EnumDisplayDevicesW(mi.szDevice, 0, ctypes.byref(dd), 0):
+                model = dd.DeviceString
+                parts = dd.DeviceID.split("\\")       # MONITOR\HSI0001\{...}\0004: the screen's own ID
+                mon_id = parts[1] if len(parts) > 1 else ""
             m = re.search(r"(\d+)$", mi.szDevice)
             found.append({"number": int(m.group(1)) if m else len(found) + 1, "device": mi.szDevice,
                           "x": r.left, "y": r.top, "width": r.right - r.left, "height": r.bottom - r.top,
-                          "primary": bool(mi.dwFlags & 1), "model": model})
+                          "primary": bool(mi.dwFlags & 1), "model": model, "id": mon_id})
         return True
 
     user32.EnumDisplayMonitors(None, None, proc_type(each), 0)
@@ -125,8 +129,16 @@ def list_displays():
 
 
 def resolve_display(choice, displays):
-    """The screen a window goes on, or None to leave it closed."""
-    choice = str(choice).strip().lower()
+    """The screen a window goes on, or None to leave it closed.
+
+    choice: "off", "auto", "primary", a monitor ID (e.g. "HSI0001", what the Screens panel saves:
+    Windows renumbers its screens between restarts, the monitor's own ID stays) or a screen number."""
+    raw = str(choice).strip()
+    if raw and not raw.isdigit():
+        by_id = [d for d in displays if d.get("id") and d["id"].lower() == raw.lower()]
+        if by_id:
+            return by_id[0]
+    choice = raw.lower()
     if choice in ("", "off", "none", "0") or not displays:
         return None
     if choice == "auto":
@@ -144,6 +156,16 @@ def load_saved():
         return json.loads(SAVED.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+def screen_key(choice, displays):
+    """What to save for a choice: a screen number becomes that screen's monitor ID where it has one."""
+    choice = str(choice)
+    if choice.isdigit():
+        d = resolve_display(choice, displays)
+        if d and d.get("id") and sum(1 for o in displays if o.get("id") == d["id"]) == 1:
+            return d["id"]
+    return choice
 
 
 def save_screens(choices):
@@ -209,15 +231,62 @@ class PC:
         except OSError:
             return False
 
+    def processes(self):
+        """(process id, "name command line") of every running program (Windows: via PowerShell's CIM)."""
+        if IS_WIN:
+            ps = ("Get-CimInstance Win32_Process | ForEach-Object "
+                  "{ [string]$_.ProcessId + ' ' + $_.Name + ' ' + $_.CommandLine }")
+            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                                 creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        else:
+            out = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True).stdout
+        found = []
+        for line in out.splitlines():
+            pid, _, rest = line.strip().partition(" ")
+            if pid.isdigit():
+                found.append((int(pid), rest))
+        return found
+
     def command_lines(self):
-        """The command line of every running program (Windows: via PowerShell's CIM)."""
-        if not IS_WIN:
-            out = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
-            return out.splitlines()
-        ps = "Get-CimInstance Win32_Process | ForEach-Object { $_.Name + ' ' + $_.CommandLine }"
-        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                             creationflags=subprocess.CREATE_NO_WINDOW).stdout
-        return out.splitlines()
+        return [line for _, line in self.processes()]
+
+    def place_window(self, pids, display):
+        """Bring the windows of these programs back onto `display`: un-minimise without taking the
+        focus (GSPro keeps it) and move any that sit on another screen. Returns what it did."""
+        if not IS_WIN or not display:
+            return ""
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            pass
+        pids, hwnds = set(pids), []
+        proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def each(hwnd, _lp):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value in pids and user32.GetWindowTextLengthW(hwnd) and \
+                    (user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd)) and not user32.GetWindow(hwnd, 4):
+                hwnds.append(hwnd)                       # a titled top-level window with no owner
+            return True
+        user32.EnumWindows(proc_type(each), 0)
+        did = set()
+        for hwnd in hwnds:
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, 4)               # SW_SHOWNOACTIVATE: restore, focus stays put
+                did.add("restored")
+            r = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(r))
+            cx, cy = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+            if not (display["x"] <= cx < display["x"] + display["width"]
+                    and display["y"] <= cy < display["y"] + display["height"]):
+                user32.SetWindowPos(hwnd, None, display["x"], display["y"], display["width"], display["height"],
+                                    0x0004 | 0x0010)     # SWP_NOZORDER | SWP_NOACTIVATE
+                did.add("moved")
+        return " and ".join(sorted(did, reverse=True))
 
     def running(self, exe_name):
         exe_name = exe_name.lower()
@@ -395,7 +464,7 @@ class Launch:
             return "skip", "No screens set up"
         displays = list_displays()
         chrome = find_exe(setting("chrome", ""), CHROME_GUESSES, "chrome")
-        lines = None
+        procs = None
         notes, opened = [], 0
         for name, w in wanted.items():
             d = resolve_display(w["display"], displays)
@@ -403,11 +472,15 @@ class Launch:
                 notes.append("%s off" % label(name))
                 continue
             url = self.sb + w["url"]
-            if lines is None:
-                lines = self.pc.command_lines()
-            if any(("--app=" + url) in l or ("--app=http://localhost:%d%s" % (cfg.get("server.port"), w["url"])) in l
-                   or self._same_page(l, w["url"]) for l in lines):
-                notes.append("%s already open" % label(name))
+            if procs is None:
+                procs = self.pc.processes()
+            pids = [pid for pid, l in procs
+                    if ("--app=" + url) in l or ("--app=http://localhost:%d%s" % (cfg.get("server.port"), w["url"])) in l
+                    or self._same_page(l, w["url"])]
+            if pids:
+                # open already, but maybe minimised or on another screen (Windows renumbers them on a restart)
+                did = self.pc.place_window(pids, d)
+                notes.append("%s already open%s" % (label(name), " (%s to screen %d)" % (did, d["number"]) if did else ""))
                 continue
             if not chrome:
                 return "fail", "Can't find Chrome: set [launcher] chrome"
@@ -539,8 +612,9 @@ def make_handler(app):
                     return self._json({"error": "mode is play or range"}, 400)
                 return self._json(app.start_launch(body["mode"]))
             if u.path == "/screens":
-                choices = {k: v for k, v in body.items() if k in windows_wanted()
-                           and re.fullmatch(r"auto|off|primary|\d+", str(v))}
+                displays = list_displays()
+                choices = {k: screen_key(v, displays) for k, v in body.items() if k in windows_wanted()
+                           and re.fullmatch(r"auto|off|primary|\d+|[A-Za-z0-9_-]{2,32}", str(v))}
                 save_screens(choices)
                 return self._json(app.status())
             if u.path == "/identify":
@@ -595,8 +669,8 @@ def main(argv=None):
         wanted = windows_wanted()
         for d in list_displays():
             pages = [n for n, w in wanted.items() if (resolve_display(w["display"], list_displays()) or {}).get("number") == d["number"]]
-            print("Screen %d  %dx%d at %d,%d  %s%s%s" % (d["number"], d["width"], d["height"], d["x"], d["y"],
-                  d.get("model", ""), "  (main)" if d.get("primary") else "",
+            print("Screen %d  %dx%d at %d,%d  %s %s%s%s" % (d["number"], d["width"], d["height"], d["x"], d["y"],
+                  d.get("model", ""), d.get("id", ""), "  (main)" if d.get("primary") else "",
                   "  <- " + ", ".join(pages) if pages else ""))
         return 0
     if a.identify:
