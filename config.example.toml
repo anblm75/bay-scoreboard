@@ -146,10 +146,11 @@ chrome = ""              # Chrome's path ("" = the usual places)
 close_after = 4          # seconds the "All set" message shows before the launcher closes
 others_wait = 20         # once the scoreboard answers, how long to wait for the rest before going on
 
-# The pages put on their own screens, full screen. display: a screen number (as Screens and
-# --list-displays show it), "auto" (the floor: the last screen that is not the main one) or "off".
+# The pages put on their own screens, full screen. display: a monitor ID (as --list-displays shows
+# it, e.g. "HSI0001"; what the Screens button saves, since Windows renumbers its screens between
+# restarts), a screen number, "auto" (the floor: the last screen that is not the main one) or "off".
 # The pages follow the mode by themselves, so a mode change never needs them reopened. A page
-# already open (by bay-ops, say) is left alone.
+# already open (by bay-ops, say) is not opened twice: it is un-minimised and moved back to its screen.
 [launcher.windows.floor]
 url = "/floor"
 display = "auto"

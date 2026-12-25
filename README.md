@@ -187,7 +187,7 @@ everything is up.
     python launcher.py --mode range       # no window: straight into a mode (a scheduled task, say)
 
 Which page goes on which screen: the launcher's **Screens** button (it can flash each screen's
-number on the screen itself) saves the choice to `local/launcher.json`; the defaults are in
+number on the screen itself) saves the choice to `local/launcher.json` by each monitor's own ID (Windows renumbers screens between restarts); the defaults are in
 `[launcher.windows.*]`. GSPro chooses its own screen in its settings. Screen positions are taken in
 real pixels; if a page lands on the wrong screen with Windows display scaling above 100%, set that
 screen's scaling to 100%. A log is kept in `local/launcher.log`.
