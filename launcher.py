@@ -336,6 +336,77 @@ def label(name):
     return "TV" if name == "tv" else name.replace("_", " ").capitalize()
 
 
+def page_pids(procs, path):
+    """The programs showing this page in an app window: ours, or one bay-ops opened, by any host name."""
+    found = []
+    for pid, line in procs:
+        m = re.search(r"--app=\"?(https?://[^\s\"]+)", line)
+        if m:
+            u = urlparse(m.group(1))
+            if u.port == cfg.get("server.port") and u.path.rstrip("/") == path.rstrip("/"):
+                found.append(pid)
+    return found
+
+
+# ── Keeping the pages on their screens ───────────────────────────────────────────────────────────
+# The floor and TV kiosk windows were found minimised twice in one afternoon, each time after GSPro
+# was brought to the front (a full-screen game taking the focus can minimise other full-screen
+# windows). A small keeper started with the launch puts them back within a couple of seconds,
+# without taking the focus, for as long as the sim runs.
+
+KEEPER_FLAG = "--keep-windows"
+
+
+def keep_once(pc, state):
+    """One look: bring each page's window back onto its screen. Returns what it did, by page.
+    state carries the windows' program ids between looks (finding them is the slow part)."""
+    now = time.monotonic()
+    if not state.get("pids") or now - state.get("at", 0) > float(setting("keeper_refresh", 60)):
+        procs = pc.processes()
+        state["pids"] = {n: page_pids(procs, w["url"]) for n, w in windows_wanted().items()}
+        state["displays"] = list_displays()
+        state["at"] = now
+    did = {}
+    for name, w in windows_wanted().items():
+        d = resolve_display(w["display"], state["displays"])
+        pids = state["pids"].get(name)
+        if d and pids:
+            what = pc.place_window(pids, d)
+            if what:
+                did[name] = what
+    return did
+
+
+def keep_windows(pc=None, interval=None):
+    """The keeper: every `interval` seconds until the scoreboard has been gone for a minute."""
+    pc = pc or PC()
+    interval = float(interval or setting("keeper_interval", 2))
+    state, gone_since = {}, None
+    print("[keeper] watching the floor and TV windows", flush=True)
+    while True:
+        if pc.port_open(cfg.get("server.port")):
+            gone_since = None
+            for name, what in keep_once(pc, state).items():
+                print("[keeper] %s %s %s" % (time.strftime("%H:%M:%S"), label(name), what), flush=True)
+        else:
+            gone_since = gone_since or time.monotonic()
+            if time.monotonic() - gone_since > 60:
+                print("[keeper] the sim is off: stopping", flush=True)
+                return
+        pc.sleep(interval)
+
+
+def start_keeper(pc, procs):
+    """Start the keeper unless one is running already."""
+    if any(KEEPER_FLAG in line and "launcher.py" in line for _, line in procs):
+        return False
+    exe = sys.executable
+    if IS_WIN and exe.lower().endswith("python.exe") and Path(exe[:-10] + "pythonw.exe").is_file():
+        exe = exe[:-10] + "pythonw.exe"
+    pc.start([exe, str(ROOT / "launcher.py"), KEEPER_FLAG], cwd=str(ROOT))
+    return True
+
+
 # ── A launch ────────────────────────────────────────────────────────────────────────────────────
 
 STEPS = [("services", "Start the sim services"), ("mode", "Set the mode"),
@@ -474,9 +545,7 @@ class Launch:
             url = self.sb + w["url"]
             if procs is None:
                 procs = self.pc.processes()
-            pids = [pid for pid, l in procs
-                    if ("--app=" + url) in l or ("--app=http://localhost:%d%s" % (cfg.get("server.port"), w["url"])) in l
-                    or self._same_page(l, w["url"])]
+            pids = page_pids(procs, w["url"])
             if pids:
                 # open already, but maybe minimised or on another screen (Windows renumbers them on a restart)
                 did = self.pc.place_window(pids, d)
@@ -488,16 +557,9 @@ class Launch:
                                                            fullscreen=w["fullscreen"])))
             notes.append("%s on screen %d" % (label(name), d["number"]))
             opened += 1
+        if setting("keep_windows", True) and (opened or any("already" in n for n in notes)):
+            start_keeper(self.pc, procs if procs is not None else self.pc.processes())
         return ("done" if opened or any("already" in n for n in notes) else "skip"), ", ".join(notes)
-
-    @staticmethod
-    def _same_page(line, path):
-        """An app window opened elsewhere (bay-ops) on this page: --app=http://<any host>:<port><path>."""
-        m = re.search(r"--app=\"?(https?://[^\s\"]+)", line)
-        if not m:
-            return False
-        u = urlparse(m.group(1))
-        return u.port == cfg.get("server.port") and u.path.rstrip("/") == path.rstrip("/")
 
     # 4
     def step_gspro(self):
@@ -661,10 +723,15 @@ def main(argv=None):
     ap.add_argument("--mode", choices=MODES, help="launch straight into this mode, with no window")
     ap.add_argument("--list-displays", action="store_true", help="name the screens")
     ap.add_argument("--identify", action="store_true", help="show each screen's number on it")
+    ap.add_argument(KEEPER_FLAG, dest="keep", action="store_true",
+                    help="keep the floor and TV windows shown on their screens (started by a launch)")
     a = ap.parse_args(argv)
     if sys.stdout is None:                       # pythonw: keep a log instead
         LOCAL.mkdir(exist_ok=True)
         sys.stdout = sys.stderr = open(LOCAL / "launcher.log", "a", encoding="utf-8", buffering=1)
+    if a.keep:
+        keep_windows()
+        return 0
     if a.list_displays:
         wanted = windows_wanted()
         for d in list_displays():
