@@ -248,6 +248,26 @@ class Http(unittest.TestCase):
         self.call("/range/history/sessions/%d" % sid, {"delete": True})
         self.assertIsNone(self.history.session(sid))
 
+    def test_golfer_routes(self):
+        g = json.loads(self.call("/range/golfers", {"name": "Kevin", "pick": True}, origin="http://127.0.0.1:7484").read())
+        out = json.loads(self.call("/range/golfers").read())
+        self.assertEqual(out["current"]["id"], g["id"])
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call("/range/golfers", {"name": "KEVIN"})
+        self.assertEqual(e.exception.code, 400)
+        self.call("/range/golfers/%d" % g["id"], {"name": "Kev"})
+        self.assertEqual(json.loads(self.call("/range/golfers").read())["golfers"][0]["name"], "Kev")
+        sid = self.history.save("g1", [{"id": i, "club": "7 Iron", "carry_yd": 150, "mouse": False} for i in range(3)],
+                                clips=[], golfer=g["id"])
+        self.assertEqual(len(json.loads(self.call("/range/history/sessions?golfer=%d" % g["id"]).read())["sessions"]), 1)
+        self.assertEqual(json.loads(self.call("/range/history/sessions?golfer=none").read())["sessions"], [])
+        self.call("/range/history/sessions/%d" % sid, {"golfer": None})
+        self.assertEqual(len(json.loads(self.call("/range/history/sessions?golfer=none").read())["sessions"]), 1)
+        self.call("/range/golfer", {"id": None})
+        self.call("/range/golfers/%d" % g["id"], {"delete": True})
+        self.history.delete(sid)
+        self.call("/range/session", {"action": "all"})
+
     def test_floor_config_and_page_come_from_bay_floor(self):
         fc = json.loads(self.call("/floor/config").read())
         self.assertTrue(fc["ok"])

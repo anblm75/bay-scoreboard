@@ -24,7 +24,11 @@ the page where each is.
     /range/history                                 practice history: gapping chart, trends by club, past
                                                    sessions (TV, iPad, phone; ?tv for the TV, set from the iPad)
     /range/history/sessions?days=N                 the saved sessions' per-club summaries, newest first
-    POST /range/history/sessions/<id> {"note": "..."} | {"delete": true}
+    POST /range/history/sessions/<id> {"note": "..."} | {"golfer": id|null} | {"delete": true}
+    /range/golfers                                 the golfers (each has a history of their own) and who's hitting
+    POST /range/golfers {"name": ..., "pick": true}   add a golfer (and pick them as hitting)
+    POST /range/golfers/<id> {"name": ...} | {"delete": true}   rename, or delete (their sessions stay, unassigned)
+    POST /range/golfer {"id": id|null}             who's hitting; a change starts a new session
     GET/POST /range/view {"chart": "club"|"all", "tv": "live"|"history", "club": name|null}
                                                    what the TV shows in Range mode (the iPad sets it)
     /floor/config  bay-floor's own /config (the hitting area and tiles), fetched here
@@ -194,6 +198,34 @@ class Handler(webguard.Guard, BaseHTTPRequestHandler):
                 return self._json(RANGE.set_swing_lines(body.get("on")))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
+        if path == "/range/golfer":
+            try:
+                return self._json(RANGE.set_golfer(body.get("id")))
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+        if path == "/range/golfers" and RANGE.history:
+            try:
+                g = RANGE.history.add_golfer(body.get("name"))
+                if body.get("pick") is True:
+                    RANGE.set_golfer(g["id"])
+                return self._json(g)
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+        if path.startswith("/range/golfers/") and RANGE.history:
+            try:
+                gid = int(path.rsplit("/", 1)[1])
+            except ValueError:
+                return self._json({"error": "no such golfer"}, 404)
+            try:
+                if body.get("delete") is True:
+                    ok = RANGE.history.delete_golfer(gid)
+                elif isinstance(body.get("name"), str):
+                    ok = RANGE.history.rename_golfer(gid, body["name"])
+                else:
+                    return self._json({"error": "send {\"name\": \"...\"} or {\"delete\": true}"}, 400)
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            return self._json({"ok": True}) if ok else self._json({"error": "no such golfer"}, 404)
         if path == "/range/view":
             try:
                 return self._json(RANGE.set_view(body))
@@ -206,10 +238,18 @@ class Handler(webguard.Guard, BaseHTTPRequestHandler):
                 return self._json({"error": "no such session"}, 404)
             if body.get("delete") is True:
                 ok = RANGE.history.delete(sid)
+            elif "golfer" in body:
+                g = body["golfer"]
+                if g is not None and (not isinstance(g, int) or isinstance(g, bool)):
+                    return self._json({"error": "golfer is a golfer's id or null"}, 400)
+                try:
+                    ok = RANGE.history.assign(sid, g)
+                except ValueError as e:
+                    return self._json({"error": str(e)}, 400)
             elif isinstance(body.get("note"), str):
                 ok = RANGE.history.set_note(sid, body["note"])
             else:
-                return self._json({"error": "send {\"note\": \"...\"} or {\"delete\": true}"}, 400)
+                return self._json({"error": "send {\"note\": \"...\"}, {\"golfer\": id} or {\"delete\": true}"}, 400)
             return self._json({"ok": True}) if ok else self._json({"error": "no such session"}, 404)
         if path == "/range/session":
             if body.get("action") == "new":
@@ -249,13 +289,17 @@ class Handler(webguard.Guard, BaseHTTPRequestHandler):
             return self._json(RANGE.shots())
         if path == "/range/view":
             return self._json(RANGE.view())
+        if path == "/range/golfers" and RANGE.history:
+            return self._json({**RANGE.history.golfers(), "current": RANGE.golfer()})
         if path == "/range/history/sessions" and RANGE.history:
             q = parse_qs(urlparse(self.path).query)
             try:
                 days = float(q.get("days", ["0"])[0]) or None
             except ValueError:
                 days = None
-            return self._json({"sessions": RANGE.history.sessions(days),
+            g = q.get("golfer", ["all"])[0]
+            golfer = None if g == "none" else "all" if g in ("all", "") else int(g) if g.isdigit() else "all"
+            return self._json({"sessions": RANGE.history.sessions(days, golfer),
                                "min_balls": range_history.MIN_BALLS, "demo": RANGE.demo})
         if path == "/floor/config":
             return self._json(floor_config())

@@ -7,7 +7,9 @@
 //   RangeData.setMode('range'), RangeData.newSession()
 //   RangeData.view() / setView({chart, tv, club})   what the TV shows in Range mode (the iPad sets it)
 //   RangeData.usual(days)            -> Map club -> { carry, total, offline, n }: the saved sessions'
-//                                       averages (/range/history/sessions), leaving out the one on now
+//                                       averages (/range/history/sessions), leaving out the one on now;
+//                                       the golfer hitting's own when one is picked
+//   RangeData.golfers() -> { golfers: [{id, name, sessions, balls}], current }; pickGolfer(id|null), addGolfer(name)
 //   RangeData.drawLanding(canvas, shots, { all, highlight })   the top-down landing chart: one club's
 //                                       shots, or every club a colour each (all), the target line up the middle
 const RangeData = (() => {
@@ -76,10 +78,9 @@ const RangeData = (() => {
 
   // The saved sessions' averages by club, weighted by balls, without the session on now.
   async function usual(days = 30) {
-    const [h, now] = await Promise.all([
-      fetch(`/range/history/sessions?days=${days}`, { cache: 'no-store' }).then(r => r.json()),
-      fetch('/range/shots', { cache: 'no-store' }).then(r => r.json()).catch(() => ({})),
-    ]);
+    const now = await fetch('/range/shots', { cache: 'no-store' }).then(r => r.json()).catch(() => ({}));
+    const who = now.golfer ? now.golfer.id : 'all';
+    const h = await fetch(`/range/history/sessions?days=${days}&golfer=${who}`, { cache: 'no-store' }).then(r => r.json());
     const acc = new Map();
     for (const s of h.sessions || []) {
       if (s.key === now.history_key) continue;
@@ -170,9 +171,61 @@ const RangeData = (() => {
     g.fillText('L', pad + 6, h - 8); g.fillText('R', w - 10, h - 8);
   }
 
+  const golfers = () => fetch('/range/golfers', { cache: 'no-store' }).then(r => r.json());
+  const pickGolfer = id => post('/range/golfer', { id });
+  const addGolfer = (name, pick = true) => fetch('/range/golfers', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, pick }),
+  }).then(async r => { const d = await r.json(); if (!r.ok) throw new Error(d.error || r.status); return d; });
+
+  // "Who's hitting": a drop-down of the golfers and "+ New golfer" (a name box, no pop-up).
+  // Picking one starts a new session for them. el: an empty element; onChange(golfer) after a pick.
+  function golferPicker(el, onChange = () => {}) {
+    el.classList.add('golfer-picker');
+    el.innerHTML = `<label class="gp-l">Hitting</label><select class="gp-s" aria-label="Who's hitting"></select>
+      <span class="gp-new" hidden><input class="gp-i" maxlength="30" placeholder="Name" aria-label="New golfer's name">
+      <button class="gp-ok">Add</button><button class="gp-x" aria-label="Cancel">✕</button></span>`;
+    const sel = el.querySelector('.gp-s'), box = el.querySelector('.gp-new'), inp = el.querySelector('.gp-i');
+    let current = null, list = [];
+    const paint = () => {
+      sel.innerHTML = `<option value="">Nobody picked</option>` +
+        list.map(g => `<option value="${g.id}">${String(g.name).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])}</option>`).join('') +
+        `<option value="new">+ New golfer…</option>`;
+      sel.value = current ? String(current.id) : '';
+    };
+    const refresh = async () => {
+      if (document.activeElement === sel || !box.hidden) return;
+      try {
+        const d = await golfers();
+        const before = JSON.stringify([current, list]);
+        list = d.golfers || []; current = d.current;
+        if (JSON.stringify([current, list]) !== before) paint();
+      } catch { /* the server is restarting */ }
+    };
+    sel.onchange = async () => {
+      if (sel.value === 'new') { box.hidden = false; sel.hidden = true; inp.value = ''; inp.focus(); return; }
+      const id = sel.value ? Number(sel.value) : null;
+      const r = await pickGolfer(id).catch(() => null);
+      current = r?.golfer ?? null; paint(); onChange(current);
+    };
+    const close = () => { box.hidden = true; sel.hidden = false; paint(); };
+    const add = async () => {
+      const name = inp.value.trim();
+      if (!name) return close();
+      try { current = await addGolfer(name, true); list = [...list, current]; close(); onChange(current); refresh(); }
+      catch (e) { inp.value = ''; inp.placeholder = String(e.message || e); }
+    };
+    el.querySelector('.gp-ok').onclick = add;
+    el.querySelector('.gp-x').onclick = close;
+    inp.onkeydown = e => { if (e.key === 'Enter') add(); if (e.key === 'Escape') close(); };
+    paint(); refresh();
+    setInterval(refresh, 4000);
+    return { refresh, get current() { return current; } };
+  }
+
   return {
-    load, byClub, watchMode, mean, sd, f, usual, drawLanding, colorOf,
+    load, byClub, golferPicker, watchMode, mean, sd, f, usual, drawLanding, colorOf,
     view: () => fetch('/range/view', { cache: 'no-store' }).then(r => r.json()),
+    golfers, pickGolfer, addGolfer,
     setView: changes => post('/range/view', changes),
     setMode: mode => post('/mode', { mode }),
     newSession: () => post('/range/session', { action: 'new' }),

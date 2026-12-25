@@ -155,7 +155,8 @@ class State:
         self.path = Path(path)
         self.lock = threading.Lock()
         self.data = {"mode": "play", "mode_at": None, "hidden": [], "session_at": None, "clubs": {},
-                     "swing_lines": True, "view": dict(DEFAULT_VIEW)}
+                     "swing_lines": True, "view": dict(DEFAULT_VIEW),
+                     "golfer": None}
         try:
             saved = json.loads(self.path.read_text(encoding="utf-8"))
             if saved.get("mode") in MODES:
@@ -315,9 +316,10 @@ class Range:
                         s[k] = v
             # the session is named by its first shot; it is saved to the history as it goes
             key = next((s["id"] for s in out if not s["mouse"]), None)
+            golfer = self.golfer()
             if self.history and key:
-                self.history.offer(key, out)
-            return {"history_key": key, "mode": self.state.get("mode"), "shots": out, "message": self.message,
+                self.history.offer(key, out, golfer=golfer["id"] if golfer else None)
+            return {"history_key": key, "golfer": golfer, "mode": self.state.get("mode"), "shots": out, "message": self.message,
                     "swing": swing, "swing_lines": self.state.get("swing_lines"),
                     "session_at": self.state.get("session_at"), "hidden": len(hidden),
                     "snapshot_at": self.snapshot_at, "demo": self.demo}
@@ -367,6 +369,28 @@ class Range:
     def all_shots(self):
         with self.lock:
             return self.state.update(hidden=[], session_at=None)
+
+    # ── who's hitting ──
+    def golfer(self):
+        """{id, name} of the golfer picked as hitting, or None."""
+        gid = self.state.get("golfer")
+        if gid is None or not self.history:
+            return None
+        g = self.history.golfer(gid)
+        if g is None:                    # deleted since
+            self.state.update(golfer=None)
+        return g
+
+    def set_golfer(self, gid):
+        """Pick who's hitting (None: nobody). A change starts a new session, so every saved
+        session is one golfer's."""
+        if gid is not None:
+            if not isinstance(gid, int) or isinstance(gid, bool) or not self.history or not self.history.golfer(gid):
+                raise ValueError("no such golfer")
+        if gid != self.state.get("golfer"):
+            self.new_session()
+            self.state.update(golfer=gid)
+        return {"golfer": self.golfer()}
 
     def view(self):
         return {**DEFAULT_VIEW, **(self.state.get("view") or {})}

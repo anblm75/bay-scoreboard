@@ -36,6 +36,23 @@ a { color: inherit; }
 .btn { border: none; border-radius: 10px; padding: 9px 14px; font-size: 15px; font-weight: 600;
        background: rgba(255,255,255,.10); color: var(--text); text-decoration: none; }
 .btn:hover { background: rgba(255,255,255,.17); }
+/* who's hitting (RangeData.golferPicker) */
+.golfer-picker { display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,.08); border-radius: 12px; padding: 4px 6px 4px 12px; }
+.golfer-picker .gp-l { font-size: 13px; color: var(--text3); }
+.golfer-picker select, .golfer-picker input { font: inherit; font-size: 15px; font-weight: 600; border: none; border-radius: 9px; padding: 6px 10px; background: var(--paper); color: var(--ink); max-width: 14em; }
+.golfer-picker .gp-new { display: inline-flex; gap: 6px; }
+.golfer-picker .gp-new[hidden] { display: none; }
+.golfer-picker button { font: inherit; font-size: 14px; font-weight: 600; border: none; border-radius: 9px; padding: 6px 10px; background: var(--sun); color: #2b2205; cursor: pointer; }
+.golfer-picker .gp-x { background: rgba(255,255,255,.15); color: var(--text); }
+.whose { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text3); }
+.whose select, .gl input { font: inherit; font-size: 15px; font-weight: 600; border: none; border-radius: 9px; padding: 7px 10px; background: var(--paper); color: var(--ink); max-width: 16em; }
+.who { display: none; font-size: 1.6em; font-weight: 700; margin: -.1em 0 .5em; }
+body.tv .who { display: block; }
+.gl { display: flex; flex-direction: column; gap: 8px; }
+.gl .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.gl .row input { flex: 1; min-width: 10em; border: 1px solid var(--line); }
+.gl .row small { color: var(--ink2); min-width: 9em; }
+.err { color: var(--red); font-size: 13px; min-height: 1.2em; }
 .seg { display: inline-flex; background: rgba(255,255,255,.08); border-radius: 12px; padding: 3px; }
 .seg .btn { background: none; padding: 7px 14px; }
 .seg .btn.on { background: var(--paper); color: var(--ink); }
@@ -148,6 +165,8 @@ body.embed .top .nav { display: none; }
   <span class="sub" id="sub"></span>
   <span class="msg" id="msg"></span>
   <div class="spacer"></div>
+  <label class="whose"><span>History of</span><select id="whose" aria-label="Whose history"></select></label>
+  <button class="btn" onclick="openGolfers()">Golfers</button>
   <div class="seg" id="period">
     <button class="btn" data-d="30">30 days</button>
     <button class="btn" data-d="90">90 days</button>
@@ -159,6 +178,7 @@ body.embed .top .nav { display: none; }
 
 <div class="page">
   <div class="board" id="gapping">
+    <div class="who" id="who"></div>
     <h2><span>Gapping chart · carry by club</span><b id="gap-sub"></b></h2>
     <div class="gap" id="gap"></div>
     <div class="legend"><span><i style="background:var(--ink)"></i>Average carry</span>
@@ -191,6 +211,10 @@ document.body.classList.toggle('tv', TV);
 document.body.classList.toggle('embed', EMBED);
 
 let days = Number(localStorage.getItem('historyDays') ?? 90);
+// whose history: 'follow' (whoever is picked as hitting), 'all', 'none' (unassigned) or a golfer's id.
+// The TV always follows (or ?golfer=<id> holds one golfer).
+let whose = TV ? (P.get('golfer') || 'follow') : (localStorage.getItem('historyWhose') || 'follow');
+let golfers = [], unassigned = { sessions: 0 }, hitting = null;
 let sessions = [], current = null, clubPick = null, view = {}, hittingClub = null, SC = null, openId = null;
 
 const yd = v => v == null ? '–' : `${Math.round(v)}`;
@@ -358,14 +382,16 @@ function drawTrend(rows) {
 // ── the sessions ──
 function renderSessions() {
   const list = TV ? sessions.slice(0, 6) : sessions;
+  const showWho = whoseParam() === 'all' && golfers.length > 0;
   $('sess-sub').textContent = sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}` : '';
   $('sessions').innerHTML = !list.length ? '<tr><td class="l"><div class="empty">None yet.</div></td></tr>' : `
-    <thead><tr><th class="l">Day</th><th>Balls</th><th class="l">Clubs (carry)</th><th class="sessions-tv-hide">On line</th><th class="l">Note</th></tr></thead>
+    <thead><tr><th class="l">Day</th>${showWho ? '<th class="l">Golfer</th>' : ''}<th>Balls</th><th class="l">Clubs (carry)</th><th class="sessions-tv-hide">On line</th><th class="l">Note</th></tr></thead>
     <tbody>${list.map(s => {
       const all = combine(s.clubs);
       const favs = s.clubs.reduce((a, c) => a + (c.favorites?.length || 0), 0);
       return `<tr class="click" onclick="openSession(${s.id})">
         <td class="l">${day(s.started_at)} <small>${time(s.started_at)}${s.key === current ? ' · now' : ''}</small></td>
+        ${showWho ? `<td class="l">${esc(nameOf(s.golfer))}</td>` : ''}
         <td>${s.balls}</td>
         <td class="l note clubs">${s.clubs.map(c => `<span>${esc(c.club)} <small>${yd(c.carry)}</small></span>`).join('')}</td>
         <td class="sessions-tv-hide">${all.on_line_pct != null ? Math.round(all.on_line_pct) + '%' : '–'}</td>
@@ -394,6 +420,11 @@ function openSession(id) {
         <td>${num(c.spin_rpm)}</td><td>${yd(c.apex_ft)} <small>ft</small></td><td>${sdeg(c.path_deg)}</td><td>${sdeg(c.face_deg)}</td>
         <td>${c.tempo != null ? num(c.tempo, 1) + ' : 1' : '–'}</td><td class="l"><small>${shapeTxt(c)}</small></td></tr>`).join('')}</tbody>
     </table></div>
+    <h2 style="margin-top:16px"><span>Golfer</span></h2>
+    <select id="assign" class="pbtn" style="font-size:15px">
+      <option value="">Unassigned</option>
+      ${golfers.map(g => `<option value="${g.id}" ${g.id === s.golfer ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}
+    </select>
     <h2 style="margin-top:16px"><span>Note</span></h2>
     <textarea id="note" maxlength="500" placeholder="What you worked on, e.g. worked on takeaway">${esc(s.note)}</textarea>
     ${favs.length ? `<h2 style="margin-top:16px"><span>★ Favorite swings</span></h2><div class="favs">${favs.map(f =>
@@ -401,21 +432,72 @@ function openSession(id) {
         ${SC ? `<img src="${SC}/clips/${encodeURIComponent(f.clip)}/poster.jpg" alt="" onerror="this.style.visibility='hidden'">` : ''}
         <span>${esc(f.club)}${f.carry_yd != null ? ` · ${Math.round(f.carry_yd)} yd` : ''}${f.at ? ` · ${time(f.at)}` : ''}</span></a>`).join('')}</div>` : ''}
     <div class="row-btns">
-      <button class="pbtn go" onclick="saveNote()">Save note</button>
+      <button class="pbtn go" onclick="saveNote()">Save</button>
       <button class="pbtn" onclick="closeSession()">Close</button>
       <div class="spacer"></div>
       <button class="pbtn bad" onclick="deleteSession()">Delete session</button>
     </div>`;
   $('sheet').classList.add('open');
 }
-function closeSession() { $('sheet').classList.remove('open'); openId = null; }
+function closeSession() { $('sheet').classList.remove('open'); openId = null; render(); }
 async function post(id, body) {
   const r = await fetch(`/range/history/sessions/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(r.status);
 }
 async function saveNote() {
-  try { await post(openId, { note: $('note').value }); closeSession(); load(); }
-  catch { $('msg').textContent = 'The note was not saved'; }
+  try {
+    const s = sessions.find(x => x.id === openId);
+    const g = $('assign').value ? Number($('assign').value) : null;
+    await post(openId, { note: $('note').value });
+    if (s && g !== s.golfer) await post(openId, { golfer: g });
+    closeSession(); loadGolfers(); load();
+  } catch { $('msg').textContent = 'Not saved'; }
+}
+
+// ── the golfers: add, rename, delete (their sessions stay, unassigned) ──
+function openGolfers(err = '') {
+  openId = -1;
+  $('detail').innerHTML = `
+    <h2><span>Golfers</span><b>${golfers.length}</b></h2>
+    <div class="gl">
+      ${golfers.map(g => `<div class="row"><input id="gn-${g.id}" maxlength="30" value="${esc(g.name)}" aria-label="Name">
+        <small>${g.sessions} ${g.sessions === 1 ? 'session' : 'sessions'} · ${g.balls} balls${hitting?.id === g.id ? ' · hitting now' : ''}</small>
+        <button class="pbtn" onclick="renameGolfer(${g.id})">Rename</button>
+        <button class="pbtn" onclick="pickHitting(${g.id})">Hitting now</button>
+        <button class="pbtn bad" onclick="deleteGolfer(${g.id})">Delete</button></div>`).join('') || '<div class="empty">No golfers yet. Add one, then pick who is hitting on the iPad, the range page or here.</div>'}
+      <div class="row" style="margin-top:8px"><input id="gn-new" maxlength="30" placeholder="New golfer's name" aria-label="New golfer's name"
+        onkeydown="if (event.key === 'Enter') addGolfer()"><button class="pbtn go" onclick="addGolfer()">Add golfer</button></div>
+      <div class="err">${esc(err)}</div>
+      ${unassigned.sessions ? `<div class="hint">${unassigned.sessions} ${unassigned.sessions === 1 ? 'session is' : 'sessions are'} unassigned (saved before golfers, or with nobody picked). Open one from the list to give it to a golfer.</div>` : ''}
+    </div>
+    <div class="row-btns"><button class="pbtn" onclick="closeSession()">Close</button></div>`;
+  $('sheet').classList.add('open');
+}
+async function golferCall(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `error ${r.status}`);
+  return d;
+}
+async function addGolfer() {
+  const name = $('gn-new').value.trim();
+  if (!name) return;
+  try { await golferCall('/range/golfers', { name }); await loadGolfers(); openGolfers(); }
+  catch (e) { openGolfers(e.message); }
+}
+async function renameGolfer(id) {
+  try { await golferCall(`/range/golfers/${id}`, { name: $(`gn-${id}`).value }); await loadGolfers(); openGolfers(); load(); }
+  catch (e) { openGolfers(e.message); }
+}
+async function deleteGolfer(id) {
+  const g = golfers.find(x => x.id === id);
+  if (!window.confirm(`Delete ${g?.name || 'this golfer'}? Their sessions stay, unassigned.`)) return;
+  try { await golferCall(`/range/golfers/${id}`, { delete: true }); await loadGolfers(); openGolfers(); load(); }
+  catch (e) { openGolfers(e.message); }
+}
+async function pickHitting(id) {
+  try { await golferCall('/range/golfer', { id }); await loadGolfers(); openGolfers(); load(); }
+  catch (e) { openGolfers(e.message); }
 }
 async function deleteSession() {
   if (!window.confirm('Delete this session from the history? (The shots stay in GSPro.)')) return;
@@ -434,11 +516,43 @@ function render() {
   renderSessions();
   document.querySelectorAll('#period .btn').forEach(b => b.classList.toggle('on', Number(b.dataset.d) === days));
   $('sub').textContent = sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}` : '';
+  const who = whoseName();
+  $('who').textContent = who === 'Everyone' ? 'Practice history' : `${who}'s practice history`;
+}
+
+// whose sessions to ask for: following with nobody picked shows everyone's
+function whoseParam() {
+  if (whose === 'follow') return hitting ? String(hitting.id) : 'all';
+  return whose;
+}
+function whoseName() {
+  const w = whoseParam();
+  if (w === 'all') return 'Everyone';
+  if (w === 'none') return 'Unassigned';
+  return golfers.find(g => String(g.id) === w)?.name || hitting?.name || 'Golfer';
+}
+const nameOf = id => id == null ? 'Unassigned' : golfers.find(g => g.id === id)?.name || '?';
+function paintWhose() {
+  const sel = $('whose');
+  if (!sel || document.activeElement === sel) return;
+  sel.innerHTML = `<option value="follow">Who's hitting${hitting ? ` (${esc(hitting.name)})` : ''}</option>
+    <option value="all">Everyone</option>
+    ${golfers.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}
+    ${unassigned.sessions ? '<option value="none">Unassigned</option>' : ''}`;
+  sel.value = whose;
+  if (sel.value !== whose) { whose = 'follow'; sel.value = 'follow'; }
+}
+async function loadGolfers() {
+  try {
+    const d = await fetch('/range/golfers', { cache: 'no-store' }).then(r => r.json());
+    golfers = d.golfers || []; unassigned = d.unassigned || { sessions: 0 }; hitting = d.current;
+  } catch { /* keep */ }
+  paintWhose();
 }
 
 async function load() {
   try {
-    const d = await fetch(`/range/history/sessions?days=${days}`, { cache: 'no-store' }).then(r => r.json());
+    const d = await fetch(`/range/history/sessions?days=${days}&golfer=${whoseParam()}`, { cache: 'no-store' }).then(r => r.json());
     sessions = d.sessions || [];
     $('msg').textContent = d.demo ? 'Demo sessions' : '';
   } catch { $('msg').textContent = 'Waiting for the scoreboard server'; }
@@ -452,7 +566,10 @@ async function follow() {
     const live = (shots.shots || []).filter(s => !s.mouse);
     const club = live[live.length - 1]?.club ?? null;
     const changed = club !== hittingClub || shots.history_key !== current || (v && JSON.stringify(v) !== JSON.stringify(view));
+    const switched = (shots.golfer?.id ?? null) !== (hitting?.id ?? null);
     hittingClub = club; current = shots.history_key; if (v) view = v;
+    // someone else picked as hitting: following, the page turns to their history at once
+    if (switched) { hitting = shots.golfer; clubPick = null; await loadGolfers(); if (whose === 'follow') return load(); }
     if (changed && openId == null) render();
   } catch { /* keep what is shown */ }
 }
@@ -464,7 +581,9 @@ fetch('/config', { cache: 'no-store' }).then(r => r.json()).then(cfg => {
   if (cfg.ports?.swingcam) SC = `${location.protocol}//${location.hostname}:${cfg.ports.swingcam}`;
 }).catch(() => {});
 if (TV) days = 90;
-load(); follow();
+$('whose').onchange = () => { whose = $('whose').value; localStorage.setItem('historyWhose', whose); clubPick = null; load(); };
+loadGolfers().then(() => { load(); follow(); });
+setInterval(loadGolfers, 15000);
 setInterval(load, TV ? 20000 : 30000);
 setInterval(follow, 2000);
 addEventListener('resize', () => { if (openId == null) render(); });
