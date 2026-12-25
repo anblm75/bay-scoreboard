@@ -60,6 +60,7 @@ const W = 1920, H = 1080;
 const params = new URLSearchParams(location.search);
 const HOLD = params.has('range') ? 'range' : params.has('play') ? 'play' : null;
 const DEBUG = params.has('debug');
+const SWINGTEST = params.has('swingtest');
 
 // bay-floor's layout as its config.example.toml has it: the fallback until its /config answers
 // (through this server's /floor/config). The positions that matter are the ones set on the sim.
@@ -76,7 +77,7 @@ const HIT_AREA = { x: 525, y: 821, w: 721, h: 187 };
 const HIT_BARS = [{ x: 745, w: 12 }, { x: 949, w: 12 }];
 const AIDS = { ball: [1155, 542], ring: 34, foot_offset: 360 };
 let OPTS = { foot_line: true, foot_offset: 0, foot_color: '#facc15', target_line: true };
-let SWING = { angle_scale: 3, length: 300, path_color: '#38bdf8', face_color: '#f472b6' };
+let SWING = { angle_scale: 5, length: 450, line_width: 16, text_size: 60, path_color: '#22d3ee', face_color: '#a3e635' };
 let floorOk = false;
 
 const FONT = 'Bahnschrift, "Arial Narrow", Arial, sans-serif';
@@ -167,7 +168,9 @@ function drawRange() {
   });
 
   drawMat();
-  if (range?.swing?.show && (!last || range.swing.shot_id === last.id)) drawSwing(range.swing);
+  if (SWINGTEST) drawSwing({ path_deg: 3.0, face_deg: 0.8, face_to_path: -2.2, face_measured: false, start_deg: 1.4,
+                             path_text: '3.0° in-to-out', face_text: '0.8° open', shape: 'draw', handed: 'RH' });
+  else if (range?.swing?.show && (!last || range.swing.shot_id === last.id)) drawSwing(range.swing);
 
   // Status dot, top right: green with shots to show, amber without, grey with no server.
   ctx.beginPath(); ctx.arc(W - 14, 14, 7, 0, Math.PI * 2);
@@ -251,70 +254,89 @@ function drawMat() {
 // ball, until the next ball is set down. The target is canvas-left and the golfer canvas-below
 // (as bay-floor draws its path lines), so "right of target" points up the canvas. The angles are
 // drawn [range.swing] angle_scale times steeper than they are, to be seen; the words are exact.
+//   path  a thick line from behind the ball to past it, arrow head ahead, tagged PATH
+//   face  the clubface as a wide bar at the ball, and a thick line from it the way it points,
+//         tagged FACE; drawn after the path so it is never hidden under it
+// Each line has a black edge so it stands out on a lit floor too. /floor?range&swingtest draws
+// a made-up swing, to judge the look without hitting a ball.
 function drawSwing(sw) {
   const [bx, by] = AIDS.ball;
-  const k = (SWING.angle_scale || 1) * Math.PI / 180, L = SWING.length || 300, gap = AIDS.ring + 8;
+  const k = (SWING.angle_scale || 1) * Math.PI / 180, L = SWING.length || 450, gap = AIDS.ring + 8;
+  const lw = SWING.line_width || 16, big = SWING.text_size || 60;
   const dir = deg => [-Math.cos(deg * k), -Math.sin(deg * k)];
-  const lit = by >= HIT_AREA.y && by <= HIT_AREA.y + HIT_AREA.h;     // dark lines on the lit strip
-  const pathC = lit ? '#075985' : SWING.path_color, faceC = lit ? '#9d174d' : SWING.face_color;
+  const pathC = SWING.path_color, faceC = SWING.face_color;
   const hasPath = sw.path_deg != null, hasFace = sw.face_deg != null;
   const [x0, x1] = lane(400);
   ctx.save();
   ctx.beginPath(); ctx.rect(x0, 0, x1 - x0, H); ctx.clip();
-  ctx.lineCap = 'round';
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+  // a stroke with a black edge round it
+  const edged = (draw, color, width) => {
+    ctx.strokeStyle = '#000'; ctx.lineWidth = width + 10; ctx.beginPath(); draw(); ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); draw(); ctx.stroke();
+  };
+  const arrow = (tx, ty, dx, dy, color, size) => {
+    const nx = -dy, ny = dx;
+    const pts = [[tx, ty], [tx - dx * size + nx * size * 0.55, ty - dy * size + ny * size * 0.55],
+                 [tx - dx * size - nx * size * 0.55, ty - dy * size - ny * size * 0.55]];
+    ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 10; ctx.stroke();
+    ctx.fillStyle = color; ctx.fill();
+  };
+  const tag = (word, x, y, color) => {
+    ctx.save(); ctx.translate(x, y);
+    if (sw.handed === 'LH') ctx.rotate(Math.PI);
+    text(word, 0, 0, 40, { color, align: 'center' });
+    ctx.restore();
+  };
 
   if (hasPath) {
-    // the club's travel: in from behind the ball, out past it, arrow head ahead
     const [dx, dy] = dir(sw.path_deg);
-    ctx.strokeStyle = ctx.fillStyle = pathC; ctx.lineWidth = 9;
-    ctx.beginPath();
-    ctx.moveTo(bx - dx * L, by - dy * L); ctx.lineTo(bx - dx * gap, by - dy * gap);
-    ctx.moveTo(bx + dx * gap, by + dy * gap); ctx.lineTo(bx + dx * L, by + dy * L);
-    ctx.stroke();
-    const tx = bx + dx * (L + 30), ty = by + dy * (L + 30), nx = -dy, ny = dx;
-    ctx.beginPath();
-    ctx.moveTo(tx, ty);
-    ctx.lineTo(tx - dx * 40 + nx * 20, ty - dy * 40 + ny * 20);
-    ctx.lineTo(tx - dx * 40 - nx * 20, ty - dy * 40 - ny * 20);
-    ctx.closePath(); ctx.fill();
+    edged(() => {
+      ctx.moveTo(bx - dx * L * 0.8, by - dy * L * 0.8); ctx.lineTo(bx - dx * gap, by - dy * gap);
+      ctx.moveTo(bx + dx * gap, by + dy * gap); ctx.lineTo(bx + dx * L, by + dy * L);
+    }, pathC, lw);
+    arrow(bx + dx * (L + 50), by + dy * (L + 50), dx, dy, pathC, 64);
+    tag('PATH', bx + dx * (L + 150), by + dy * (L + 150), pathC);     // just past its arrow head
   }
 
   const faceDeg = hasFace ? sw.face_deg : sw.start_deg;
   if (faceDeg != null) {
     const [fx, fy] = dir(faceDeg);
-    ctx.strokeStyle = faceC;
-    // where the face points: dashed, ahead of the ball
-    ctx.lineWidth = 5; ctx.setLineDash([18, 12]);
-    ctx.beginPath(); ctx.moveTo(bx + fx * gap, by + fy * gap); ctx.lineTo(bx + fx * L * 1.15, by + fy * L * 1.15);
-    ctx.stroke(); ctx.setLineDash([]);
+    // the face points this way: shorter than the path line, so their ends never meet
+    const F = L * 0.85;
+    edged(() => { ctx.moveTo(bx + fx * gap, by + fy * gap); ctx.lineTo(bx + fx * F, by + fy * F); }, faceC, lw * 0.75);
+    arrow(bx + fx * (F + 40), by + fy * (F + 40), fx, fy, faceC, 52);
     if (hasFace) {
-      // the face itself: a bar square to where it points, just behind the ball
-      const cx = bx - fx * (gap + 10), cy = by - fy * (gap + 10), half = 70;
-      ctx.lineWidth = 14;
-      ctx.beginPath(); ctx.moveTo(cx - fy * half, cy + fx * half); ctx.lineTo(cx + fy * half, cy - fx * half);
-      ctx.stroke();
+      // the clubface itself: a wide bar square to where it points, against the back of the ball
+      const cx = bx - fx * (gap + 14), cy = by - fy * (gap + 14), half = 110;
+      edged(() => { ctx.moveTo(cx - fy * half, cy + fx * half); ctx.lineTo(cx + fy * half, cy - fx * half); }, faceC, lw * 1.4);
     }
+    // the tag sits on the far side of the face line from the path line's tip
+    const side = hasPath && faceDeg < sw.path_deg ? 1 : -1;
+    tag(hasFace ? 'FACE' : 'START', bx + fx * (F * 0.55), by + fy * (F * 0.55) + side * 46, faceC);
   }
 
   // The words, beyond the ball (clear of the lines and of the launch numbers), upright for the
   // golfer: turned round for a left-hander, who stands on the other side.
   const lines = [];
   if (hasPath) {
-    lines.push([`Path ${sw.path_text}`, 46, pathC, 700]);
-    lines.push([`Face ${sw.face_text}${sw.face_measured ? '' : ' (est.)'}`, 46, faceC, 700]);
-    if (sw.shape) lines.push([`Face to path ${sw.face_to_path > 0 ? '+' : ''}${sw.face_to_path.toFixed(1)}° · ${sw.shape}`, 32, LABEL, 600]);
+    lines.push([`Path ${sw.path_text}`, big, pathC, 800]);
+    lines.push([`Face ${sw.face_text}${sw.face_measured ? '' : ' (est.)'}`, big, faceC, 800]);
+    if (sw.shape) lines.push([`Face to path ${sw.face_to_path > 0 ? '+' : ''}${sw.face_to_path.toFixed(1)}° · ${sw.shape}`, big * 0.7, '#fff', 700]);
   } else if (faceDeg != null) {
-    lines.push([`Start line ${RangeData.f.dir(faceDeg)}`, 42, faceC, 700]);
-    lines.push(['No club data on this shot: no path or face', 30, LABEL, 600]);
+    lines.push([`Start line ${RangeData.f.dir(faceDeg)}`, big * 0.9, faceC, 800]);
+    lines.push(['No club data on this shot: no path or face', big * 0.6, LABEL, 600]);
   }
-  ctx.font = `700 46px ${FONT}`;
-  const half = Math.max(...lines.map(([t, sz]) => { ctx.font = `700 ${sz}px ${FONT}`; return ctx.measureText(t).width; }), 0) / 2;
+  const half = Math.max(0, ...lines.map(([t, sz, , wt]) => { ctx.font = `${wt} ${sz}px ${FONT}`; return ctx.measureText(t).width; })) / 2;
   const cx = Math.max(x0 + half, Math.min(x1 - half, bx));
-  const LH = sw.handed === 'LH';
   ctx.translate(cx, by);
-  if (LH) ctx.rotate(Math.PI);
-  let y = -(gap + 130) - (lines.length - 1) * 52;
-  for (const [t, sz, c, wt] of lines) { text(t, 0, y, sz, { color: c, weight: wt, align: 'center' }); y += 52; }
+  if (sw.handed === 'LH') ctx.rotate(Math.PI);
+  const step = big * 1.12;
+  let y = -(gap + Math.sin(Math.min(0.5, 8 * k)) * L + 120) - (lines.length - 1) * step;
+  if (sw.handed !== 'LH') y = Math.max(y, big * 0.7 - by);      // never off the top of the canvas
+  for (const [t, sz, c, wt] of lines) { text(t, 0, y, sz, { color: c, weight: wt, align: 'center' }); y += step; }
   ctx.restore();
 }
 

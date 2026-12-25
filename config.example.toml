@@ -60,10 +60,13 @@ recent = 12               # shots drawn on the floor's dispersion picture
 # read from the end of bay-capture's packet archive ([paths] wire_pcap in bay-capture's config).
 pcap = "../bay-capture/mcp/wire_capture.pcapng"
 clear_after = 20          # if that signal never shows up: seconds after the shot (0 = until the next shot)
-angle_scale = 3           # the lines are drawn this many times steeper than the real angles, to be seen
-length = 300              # canvas px of each line either side of the ball
-path_color = "#38bdf8"
-face_color = "#f472b6"
+angle_scale = 5           # the lines are drawn this many times steeper than the real angles, to be seen
+length = 450              # canvas px of the path line ahead of the ball (the face line is a little shorter)
+line_width = 16           # canvas px; the face bar is wider, and every line has a black edge
+text_size = 60            # canvas px of the numbers above the ball
+path_color = "#22d3ee"    # cyan
+face_color = "#a3e635"    # lime: the brightest colours on a projected floor, after white and yellow
+# /floor?range&swingtest draws a made-up swing, to judge all this without hitting a ball.
 
 [range.tv]
 speed = 0.25              # the swing replay's slow motion
