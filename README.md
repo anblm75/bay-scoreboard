@@ -169,7 +169,14 @@ the pages here changed that origin from `:7480`; bay-capture's old page addresse
 ## The sim launcher
 
 `launcher.py` is the one thing to double-click: a window in the same friendly green look that asks
-**Play a round** or **Range practice** (or press 1 / 2), then, in order:
+what to start. Each feature is picked on its own: **GSPro**, **Floor projection**, **Swing camera**,
+**iPad control** and **Scoreboard** (the scoreboard or the range history), with presets for
+Everything, Range practice, Just GSPro and Last time, and **Play** or **Range**. The addresses of the
+picked pages that are opened on another device (swing replay, scoreboard or range history, iPad)
+are shown with QR codes, by this PC's address and by its name (`<pc>.local`; many TV browsers
+cannot use the name). Set `[launcher] address` to the address reserved in the router; the launcher
+warns when the PC's address changes. GSPro alone starts nothing else. The TV beside the sim shows
+the camera's TV view when the camera is picked, else the scoreboard or range history. Then, in order:
 
 1. starts the services with bay-ops (`[launcher] services`, its `start_managed.bat`) unless the
    scoreboard already answers, and waits for them;
@@ -185,6 +192,7 @@ everything is up.
     python launcher.py --list-displays    # the screens, numbered as the launcher numbers them
     python launcher.py --identify         # each screen shows its number for 8 seconds
     python launcher.py --mode range       # no window: straight into a mode (a scheduled task, say)
+    python launcher.py --mode play --features gspro,floor   # only some features
 
 Which page goes on which screen: the launcher's **Screens** button (it can flash each screen's
 number on the screen itself) saves the choice to `local/launcher.json` by each monitor's own ID (Windows renumbers screens between restarts); the defaults are in
