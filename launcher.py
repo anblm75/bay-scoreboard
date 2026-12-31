@@ -211,13 +211,17 @@ def camera_screen():
     return windows_wanted().get("camera", {}).get("display", "off") != "off"
 
 
-def tv_page(features, score="scoreboard"):
+def tv_page(features, score="scoreboard", mode="play"):
     """The page the TV beside the sim shows: the camera's TV view (/tv: GSPro's picture, swing replays,
     the range camera in Range mode) when the camera is picked, else the scoreboard or range history.
     With a camera monitor of its own, the camera goes there and the TV keeps the scoreboard."""
     if "camera" in features and not ("scoreboard" in features and camera_screen()):
         return (setting("windows", {}) or {}).get("tv", {}).get("url", "/tv")
     if "scoreboard" in features:
+        if mode == "range" and score == "scoreboard" and camera_screen():
+            # in Range mode the scoreboard page turns into the range page, camera and all; the camera
+            # has its own monitor, so the TV shows the practice numbers instead
+            return SCORE_VIEWS["history"]
         return SCORE_VIEWS.get(score, "/scoreboard")
     return None
 
@@ -620,7 +624,7 @@ class Launch:
 
     # 3
     def step_screens(self):
-        page = tv_page(self.features, self.score)
+        page = tv_page(self.features, self.score, self.mode)
         save_data(pages={"tv": page} if page else {})
         wanted = {n: w for n, w in windows_wanted().items()
                   if (n == "floor" and "floor" in self.features) or (n == "tv" and page)

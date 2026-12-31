@@ -304,6 +304,9 @@ class Features(Env):
         launcher.Launch("play", pc, features=["camera"]).run()
         self.assertEqual(sorted(self.apps(pc)), ["--app=http://127.0.0.1:%d/replay?tv" % SB,
                                                  "--app=http://127.0.0.1:%d/tv" % SB])
+        pc = FakePC(up={SB}, gspro_running=True)                # Range: the scoreboard would show the camera too
+        launcher.Launch("range", pc, features=["camera", "scoreboard"]).run()
+        self.assertIn("--app=http://127.0.0.1:%d/range/history?tv" % SB, self.apps(pc))
         pc = FakePC(up={SB}, gspro_running=True)                # no camera picked: no camera window
         launcher.Launch("play", pc, features=["scoreboard"]).run()
         self.assertEqual(self.apps(pc), ["--app=http://127.0.0.1:%d/scoreboard" % SB])
