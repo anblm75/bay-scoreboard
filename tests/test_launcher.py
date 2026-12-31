@@ -196,6 +196,16 @@ class Launching(Env):
         self.assertEqual(pc.placed, [([1000], 2)])
         self.assertIn("Floor already open (restored and moved to screen 2)", st["steps"][2]["detail"])
 
+    def test_a_page_is_found_by_its_query_too(self):
+        # the camera monitor's /replay?tv and the TV's /range/history?tv: found again, never taken for another page
+        procs = [(1, "chrome --app=http://127.0.0.1:%d/replay?tv" % SB),
+                 (2, 'chrome --app="http://192.168.4.74:%d/range/history?tv"' % SB),
+                 (3, "chrome --app=http://127.0.0.1:%d/replay" % SB)]
+        self.assertEqual(launcher.page_pids(procs, "/replay?tv"), [1])
+        self.assertEqual(launcher.page_pids(procs, "/range/history?tv"), [2])
+        self.assertEqual(launcher.page_pids(procs, "/replay"), [3])
+        self.assertEqual(launcher.page_pids(procs, "/range/history"), [])
+
     def test_a_launch_starts_one_keeper(self):
         cfg.CFG["launcher"]["keep_windows"] = True
         launcher.save_screens({"floor": "HSI0001", "tv": "off"})

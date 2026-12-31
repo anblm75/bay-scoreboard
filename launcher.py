@@ -423,8 +423,10 @@ def page_pids(procs, path):
     for pid, line in procs:
         m = re.search(r"--app=\"?(https?://[^\s\"]+)", line)
         if m:
-            u = urlparse(m.group(1))
-            if u.port == cfg.get("server.port") and u.path.rstrip("/") == path.rstrip("/"):
+            u, want = urlparse(m.group(1)), urlparse(path)
+            # the query counts: /replay?tv (the camera monitor) is not /replay, nor /range/history?tv /range/history
+            if (u.port == cfg.get("server.port") and u.path.rstrip("/") == want.path.rstrip("/")
+                    and u.query == want.query):
                 found.append(pid)
     return found
 
