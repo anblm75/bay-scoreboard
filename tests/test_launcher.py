@@ -91,7 +91,8 @@ class Env(unittest.TestCase):
         os.environ["GSPRO_LAUNCHER_DISPLAYS"] = json.dumps(SCREENS)
         self._saved, launcher.SAVED = launcher.SAVED, t / "launcher.json"
         self.over = {"gspro": str(self.gspro), "chrome": str(self.chrome), "services": [str(self.svc)],
-                     "services_timeout": 0.01, "wait_for": ["server"]}
+                     "services_timeout": 0.01, "wait_for": ["server"],
+                     "keep_windows": False}
         self._cfg = dict(cfg.CFG["launcher"])
         cfg.CFG["launcher"].update(self.over)
 
@@ -191,6 +192,42 @@ class Launching(Env):
         self.assertEqual(pc.started, [])
         self.assertEqual(pc.placed, [([1000], 2)])
         self.assertIn("Floor already open (restored and moved to screen 2)", st["steps"][2]["detail"])
+
+    def test_a_launch_starts_one_keeper(self):
+        cfg.CFG["launcher"]["keep_windows"] = True
+        launcher.save_screens({"floor": "HSI0001", "tv": "off"})
+        url = "http://127.0.0.1:%d/floor" % SB
+        pc = FakePC(up={SB}, lines=["chrome.exe chrome --kiosk --app=%s" % url], gspro_running=True)
+        launcher.Launch("play", pc).run()
+        keepers = [a for a in pc.started if launcher.KEEPER_FLAG in a]
+        self.assertEqual(len(keepers), 1)
+        self.assertTrue(keepers[0][1].endswith("launcher.py"))
+        pc.lines.append("pythonw.exe pythonw C:\\Sim\\bay-scoreboard\\launcher.py --keep-windows")
+        launcher.Launch("range", pc).run()                    # one is running: no second keeper
+        self.assertEqual(len([a for a in pc.started if launcher.KEEPER_FLAG in a]), 1)
+
+    def test_the_keeper_puts_a_minimised_page_back(self):
+        launcher.save_screens({"floor": "HSI0001", "tv": "BBY3942"})
+        pc = FakePC(lines=["chrome.exe chrome --kiosk --app=http://127.0.0.1:%d/floor" % SB,
+                           "chrome.exe chrome --kiosk --app=http://127.0.0.1:%d/tv" % SB])
+        state = {}
+        pc.place_result = ""
+        self.assertEqual(launcher.keep_once(pc, state), {})                       # all in place
+        pc.place_result = "restored"
+        self.assertEqual(launcher.keep_once(pc, state), {"floor": "restored", "tv": "restored"})
+        self.assertEqual(pc.placed[-2:], [([1000], 2), ([1001], 3)])
+
+    def test_the_keeper_stops_when_the_sim_is_off(self):
+        pc = FakePC()                                           # scoreboard never answers
+        t = [0.0]
+        real = launcher.time.monotonic
+        launcher.time.monotonic = lambda: t[0]
+        pc.sleep = lambda s: t.__setitem__(0, t[0] + s)
+        try:
+            launcher.keep_windows(pc, interval=10)              # returns once it has been gone a minute
+        finally:
+            launcher.time.monotonic = real
+        self.assertGreater(t[0], 60)
 
     def test_floor_opened_by_bay_ops_on_another_host_name_counts(self):
         pc = FakePC(up={SB}, lines=['chrome.exe "chrome" --app="http://192.168.4.83:%d/floor"' % SB],
