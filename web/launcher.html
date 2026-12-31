@@ -163,10 +163,11 @@ body.ident { display: flex; min-height: 100vh; background: var(--bg); align-item
   <div class="panel">
     <h2>Screens</h2>
     <p class="hint">Press <b>Show numbers</b> to put each screen's number on the screen itself, then choose
-      where the floor page and the TV page go. GSPro picks its own screen in its settings.</p>
+      where the floor page, the TV page and the swing camera go. GSPro picks its own screen in its settings.</p>
     <div class="screens" id="scr-list"></div>
     <div class="prow"><label>Floor projector page</label><select id="sel-floor"></select></div>
     <div class="prow"><label>TV page</label><select id="sel-tv"></select></div>
+    <div class="prow"><label>Swing camera monitor</label><select id="sel-camera"></select></div>
     <div class="btns">
       <button class="btn" id="b-ident">Show numbers</button>
       <button class="btn" id="b-cancel">Cancel</button>
@@ -213,7 +214,9 @@ if (location.pathname === '/identify') {
     pick = new Set(p.features); score = p.score || 'scoreboard'; mode = p.mode || 'play'; preset = name;
     drawPick();
   }
+  function camScreen() { const c = state && state.windows && state.windows.camera; return !!(c && c.display !== 'off'); }
   function drawPick() {
+    INFO.camera[2] = camScreen() ? 'Shows on: camera monitor' : 'Shows on: TV beside the sim';
     const P = [['everything', 'Everything'], ['practice', 'Range practice'], ['gspro', 'Just GSPro'], ['last', 'Last time']];
     $('#presets').innerHTML = P.map(([k, t]) => `<button class="chip ${k === preset ? 'on' : ''}" data-p="${k}"
       ${k === 'last' && !(state && state.last) ? 'disabled' : ''}>${t}</button>`).join('');
@@ -330,13 +333,14 @@ if (location.pathname === '/identify') {
     const pickScr = x => !x ? 'off' : ['off', 'auto'].includes(x.display) ? x.display : (x.resolved ? String(x.resolved) : 'off');
     fill($('#sel-floor'), pickScr(w.floor), ds, true);
     fill($('#sel-tv'), pickScr(w.tv), ds, false);
+    fill($('#sel-camera'), pickScr(w.camera), ds, false);
     $('#ov').classList.add('show');
   }
   $('#b-screens').onclick = () => state && showScreens();
   $('#b-cancel').onclick = () => $('#ov').classList.remove('show');
   $('#b-ident').onclick = () => post('/identify');
-  $('#b-save').onclick = () => post('/screens', {floor: $('#sel-floor').value, tv: $('#sel-tv').value})
-    .then(s => { state = s; paint(); $('#ov').classList.remove('show'); });
+  $('#b-save').onclick = () => post('/screens', {floor: $('#sel-floor').value, tv: $('#sel-tv').value, camera: $('#sel-camera').value})
+    .then(s => { state = s; paint(); if (!document.body.classList.contains('launching')) drawPick(); $('#ov').classList.remove('show'); });
 
   function paint() {
     const s = state, n = s.net || {};

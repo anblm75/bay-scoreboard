@@ -293,6 +293,21 @@ class Features(Env):
         self.assertEqual(pc.stopped, [1000])
         self.assertEqual(self.apps(pc), ["--app=http://127.0.0.1:%d/scoreboard" % SB])
 
+    def test_a_camera_monitor_shows_the_camera_and_the_tv_keeps_the_scoreboard(self):
+        launcher.save_screens({"floor": "off", "tv": "BBY3942", "camera": "HSI0001"})
+        pc = FakePC(up={SB}, gspro_running=True)
+        st = launcher.Launch("play", pc, features=["camera", "scoreboard"]).run()
+        self.assertEqual(sorted(self.apps(pc)), ["--app=http://127.0.0.1:%d/replay?tv" % SB,
+                                                 "--app=http://127.0.0.1:%d/scoreboard" % SB])
+        self.assertIn("Camera on screen", st["steps"][2]["detail"])
+        pc = FakePC(up={SB}, gspro_running=True)                # camera alone: the TV keeps its camera view
+        launcher.Launch("play", pc, features=["camera"]).run()
+        self.assertEqual(sorted(self.apps(pc)), ["--app=http://127.0.0.1:%d/replay?tv" % SB,
+                                                 "--app=http://127.0.0.1:%d/tv" % SB])
+        pc = FakePC(up={SB}, gspro_running=True)                # no camera picked: no camera window
+        launcher.Launch("play", pc, features=["scoreboard"]).run()
+        self.assertEqual(self.apps(pc), ["--app=http://127.0.0.1:%d/scoreboard" % SB])
+
     def test_addresses_for_the_picked_features(self):
         cfg.CFG["launcher"]["address"] = "192.168.4.108"
         a = launcher.addresses({"camera", "scoreboard", "ipad", "floor", "gspro"}, "history")

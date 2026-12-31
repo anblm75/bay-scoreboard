@@ -206,10 +206,16 @@ PRESETS = {
 }
 
 
+def camera_screen():
+    """True when the swing camera has a monitor of its own ([launcher.windows.camera] not off)."""
+    return windows_wanted().get("camera", {}).get("display", "off") != "off"
+
+
 def tv_page(features, score="scoreboard"):
     """The page the TV beside the sim shows: the camera's TV view (/tv: GSPro's picture, swing replays,
-    the range camera in Range mode) when the camera is picked, else the scoreboard or range history."""
-    if "camera" in features:
+    the range camera in Range mode) when the camera is picked, else the scoreboard or range history.
+    With a camera monitor of its own, the camera goes there and the TV keeps the scoreboard."""
+    if "camera" in features and not ("scoreboard" in features and camera_screen()):
         return (setting("windows", {}) or {}).get("tv", {}).get("url", "/tv")
     if "scoreboard" in features:
         return SCORE_VIEWS.get(score, "/scoreboard")
@@ -404,7 +410,7 @@ def chrome_window(chrome, url, profile, display=None, size=None, fullscreen=True
 
 
 def label(name):
-    return "TV" if name == "tv" else name.replace("_", " ").capitalize()
+    return {"tv": "TV", "camera": "Camera"}.get(name) or name.replace("_", " ").capitalize()
 
 
 def page_pids(procs, path):
@@ -618,7 +624,7 @@ class Launch:
         save_data(pages={"tv": page} if page else {})
         wanted = {n: w for n, w in windows_wanted().items()
                   if (n == "floor" and "floor" in self.features) or (n == "tv" and page)
-                  or n not in ("floor", "tv")}
+                  or (n == "camera" and "camera" in self.features) or n not in ("floor", "tv", "camera")}
         if not wanted:
             return "skip", "No screens picked"
         displays = list_displays()
