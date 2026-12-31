@@ -37,7 +37,7 @@ class FakePC:
         self.up = set(up)
         self.lines = list(lines)
         self.gspro_running = gspro_running
-        self.started, self.posts, self.placed = [], [], []
+        self.started, self.posts, self.placed, self.stopped = [], [], [], []
         self.on_start = None
         self.place_result = ""
 
@@ -49,6 +49,9 @@ class FakePC:
 
     def processes(self):
         return [(1000 + i, l) for i, l in enumerate(self.lines)]
+
+    def stop_pid(self, pid):
+        self.stopped.append(pid)
 
     def place_window(self, pids, display):
         self.placed.append((pids, display["number"]))
@@ -250,6 +253,62 @@ class Launching(Env):
         self.assertEqual(st["steps"][3]["state"], "warn")
 
 
+class Features(Env):
+    """Launcher v2: each feature picked on its own."""
+
+    def apps(self, pc):
+        return [next(x for x in a if x.startswith("--app=")) for a in pc.started if any(x.startswith("--app=") for x in a)]
+
+    def test_just_gspro_starts_nothing_else(self):
+        pc = FakePC()                                           # the sim is off, and stays off
+        st = launcher.Launch("play", pc, features=["gspro"]).run()
+        self.assertTrue(st["ok"], st)
+        self.assertEqual([s["state"] for s in st["steps"]], ["skip", "skip", "skip", "done"])
+        self.assertEqual(pc.started, [[str(self.gspro)]])
+        self.assertEqual(pc.posts, [])
+        self.assertEqual(st["addresses"], [])
+
+    def test_floor_only_opens_the_floor_and_not_gspro(self):
+        launcher.save_screens({"floor": "HSI0001", "tv": "BBY3942"})
+        pc = FakePC(up={SB})
+        st = launcher.Launch("range", pc, features=["floor"]).run()
+        self.assertEqual(self.apps(pc), ["--app=http://127.0.0.1:%d/floor" % SB])
+        self.assertEqual(st["steps"][3]["state"], "skip")
+        self.assertFalse(pc.gspro_running or any(a[0] == str(self.gspro) for a in pc.started))
+
+    def test_tv_shows_the_camera_or_the_scoreboard_or_history(self):
+        launcher.save_screens({"floor": "off", "tv": "BBY3942"})
+        for feats, score, page in ((["camera", "scoreboard"], "scoreboard", "/tv"),
+                                   (["scoreboard"], "scoreboard", "/scoreboard"),
+                                   (["scoreboard"], "history", "/range/history?tv")):
+            pc = FakePC(up={SB}, gspro_running=True)
+            launcher.Launch("play", pc, features=feats, score=score).run()
+            self.assertEqual(self.apps(pc), ["--app=http://127.0.0.1:%d%s" % (SB, page)], feats)
+            self.assertEqual(launcher.windows_wanted()["tv"]["url"], page)   # the keeper follows it
+
+    def test_a_different_tv_page_replaces_the_open_one(self):
+        launcher.save_screens({"floor": "off", "tv": "BBY3942"})
+        pc = FakePC(up={SB}, lines=["chrome.exe chrome --kiosk --app=http://127.0.0.1:%d/tv" % SB])
+        launcher.Launch("play", pc, features=["scoreboard"]).run()
+        self.assertEqual(pc.stopped, [1000])
+        self.assertEqual(self.apps(pc), ["--app=http://127.0.0.1:%d/scoreboard" % SB])
+
+    def test_addresses_for_the_picked_features(self):
+        cfg.CFG["launcher"]["address"] = "192.168.4.108"
+        a = launcher.addresses({"camera", "scoreboard", "ipad", "floor", "gspro"}, "history")
+        self.assertEqual([x["url"] for x in a], ["http://192.168.4.108:%d/replay" % SB,
+                                                  "http://192.168.4.108:%d/range/history?tv" % SB,
+                                                  "http://192.168.4.108:%d/" % cfg.get("ipad.port")])
+        self.assertTrue(a[0]["alt"].endswith(".local:%d/replay" % SB))
+        self.assertEqual(launcher.addresses({"floor", "gspro"}), [])
+
+    def test_a_changed_address_is_flagged(self):
+        cfg.CFG["launcher"]["address"] = "192.168.4.108"
+        self.assertFalse(launcher.address_check()["changed"])
+        launcher.save_data(address="192.168.4.93")
+        self.assertTrue(launcher.address_check()["changed"])
+
+
 class Window(Env):
     def test_routes(self):
         app = launcher.App(FakePC(up={SB}, gspro_running=True))
@@ -261,7 +320,7 @@ class Window(Env):
             req = urllib.request.Request(base + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
             return json.loads(urllib.request.urlopen(req).read())
         try:
-            self.assertIn(b"What are we doing today", urllib.request.urlopen(base + "/").read())
+            self.assertIn(b"What do you want to start", urllib.request.urlopen(base + "/").read())
             s = json.loads(urllib.request.urlopen(base + "/state").read())
             self.assertEqual(len(s["displays"]), 3)
             self.assertEqual(s["windows"]["floor"]["resolved"], 3)
@@ -270,12 +329,21 @@ class Window(Env):
             self.assertEqual(launcher.load_saved()["displays"], {"floor": "HSI0001", "tv": "BBY3942"})
             with self.assertRaises(urllib.error.HTTPError):
                 post("/launch", {"mode": "golf"})
-            post("/launch", {"mode": "play"})
+            with self.assertRaises(urllib.error.HTTPError):
+                post("/launch", {"mode": "play", "features": ["golf"]})
+            s = json.loads(urllib.request.urlopen(base + "/state").read())
+            self.assertIn("practice", s["presets"])
+            self.assertEqual(s["links"]["history"][0]["name"], "Range history")
+            post("/launch", {"mode": "play", "features": ["gspro", "scoreboard"], "score": "scoreboard"})
             for _ in range(50):
                 if app.launch.done:
                     break
                 threading.Event().wait(0.05)
             self.assertTrue(app.launch.ok)
+            self.assertEqual(launcher.load_saved()["last"], {"features": ["gspro", "scoreboard"], "score": "scoreboard",
+                                                             "mode": "play"})
+            self.assertEqual(json.loads(urllib.request.urlopen(base + "/state").read())["last"]["features"],
+                             ["gspro", "scoreboard"])
         finally:
             app.server.shutdown()
 

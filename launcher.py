@@ -178,12 +178,78 @@ def save_screens(choices):
 
 def windows_wanted():
     """{name: {"url": ..., "display": choice}}: config.toml's, with the choices saved from the window."""
-    saved = load_saved().get("displays", {})
+    data = load_saved()
+    saved, pages = data.get("displays", {}), data.get("pages", {})
     out = {}
     for name, w in (setting("windows", {}) or {}).items():
-        out[name] = {"url": w.get("url", "/"), "display": str(saved.get(name, w.get("display", "off"))),
+        out[name] = {"url": pages.get(name) or w.get("url", "/"), "display": str(saved.get(name, w.get("display", "off"))),
                      "fullscreen": w.get("fullscreen", True)}
     return out
+
+
+def save_data(**kw):
+    data = load_saved()
+    data.update(kw)
+    SAVED.parent.mkdir(parents=True, exist_ok=True)
+    SAVED.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return data
+
+
+# ── What can be launched ─────────────────────────────────────────────────────────────────────────
+
+FEATURES = ("gspro", "floor", "camera", "ipad", "scoreboard")
+SCORE_VIEWS = {"scoreboard": "/scoreboard", "history": "/range/history?tv"}
+PRESETS = {
+    "everything": {"features": list(FEATURES), "score": "scoreboard", "mode": "play"},
+    "practice": {"features": ["gspro", "floor", "camera", "scoreboard"], "score": "history", "mode": "range"},
+    "gspro": {"features": ["gspro"], "score": "scoreboard", "mode": "play"},
+}
+
+
+def tv_page(features, score="scoreboard"):
+    """The page the TV beside the sim shows: the camera's TV view (/tv: GSPro's picture, swing replays,
+    the range camera in Range mode) when the camera is picked, else the scoreboard or range history."""
+    if "camera" in features:
+        return (setting("windows", {}) or {}).get("tv", {}).get("url", "/tv")
+    if "scoreboard" in features:
+        return SCORE_VIEWS.get(score, "/scoreboard")
+    return None
+
+
+def lan_address():
+    """This PC's address on the home network (the route out; nothing is sent)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.168.255.255", 9))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+def addresses(features, score="scoreboard", ip=None):
+    """[(name, address, the same by the PC's name)] for the picked features that are opened elsewhere."""
+    ip = setting("address", "") or ip or lan_address()
+    host = socket.gethostname().lower() + ".local"
+    sb, pad = cfg.get("server.port"), cfg.get("ipad.port", 7484)
+    out = []
+    if "camera" in features:
+        out.append(("Swing replay", "/replay", sb))
+    if "scoreboard" in features:
+        out.append(("Range history", SCORE_VIEWS["history"], sb) if score == "history"
+                   else ("Scoreboard", SCORE_VIEWS["scoreboard"], sb))
+    if "ipad" in features:
+        out.append(("iPad remote", "/", pad))
+    return [{"name": n, "url": "http://%s:%d%s" % (ip, port, path), "alt": "http://%s:%d%s" % (host, port, path)}
+            for n, path, port in out]
+
+
+def address_check():
+    """The address now, and the one the addresses were last shown with: a change means every saved
+    bookmark and QR code is out of date (the fix is a reservation in the router)."""
+    now = setting("address", "") or lan_address()
+    last = load_saved().get("address")
+    return {"address": now, "last": last, "changed": bool(last and last != now),
+            "fixed": bool(setting("address", ""))}
 
 
 # ── The PC: processes and programs (a fake one stands in for it in the tests) ─────────────────────
@@ -305,6 +371,11 @@ class PC:
         else:
             proc.terminate()
 
+    def stop_pid(self, pid):
+        if IS_WIN:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+
     def post(self, url, body):
         req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
         return json.loads(urllib.request.urlopen(req, timeout=5).read() or b"{}")
@@ -410,7 +481,7 @@ def start_keeper(pc, procs):
 # ── A launch ────────────────────────────────────────────────────────────────────────────────────
 
 STEPS = [("services", "Start the sim services"), ("mode", "Set the mode"),
-         ("screens", "Open the floor and TV screens"), ("gspro", "Start GSPro")]
+         ("screens", "Put the pages on their screens"), ("gspro", "Start GSPro")]
 
 
 SERVICE_NAMES = {"server": "scoreboard", "api": "data service", "tv": "TV picture", "floor": "floor",
@@ -420,10 +491,13 @@ SERVICE_NAMES = {"server": "scoreboard", "api": "data service", "tv": "TV pictur
 class Launch:
     """One launch into a mode, step by step; `state()` is what the window shows."""
 
-    def __init__(self, mode, pc=None, log=None):
+    def __init__(self, mode, pc=None, log=None, features=None, score="scoreboard"):
         if mode not in MODES:
             raise ValueError("mode is play or range")
         self.mode = mode
+        self.features = set(FEATURES if features is None else features) & set(FEATURES)
+        self.score = score if score in SCORE_VIEWS else "scoreboard"
+        self.sim = bool(self.features - {"gspro"})        # anything but GSPro needs the sim services
         self.pc = pc or PC()
         self.log = log or (lambda s: None)
         self.steps = [{"id": i, "label": l, "state": "todo", "detail": ""} for i, l in STEPS]
@@ -433,7 +507,9 @@ class Launch:
         self.sb = "http://127.0.0.1:%d" % cfg.get("server.port")
 
     def state(self):
-        return {"mode": self.mode, "steps": self.steps, "done": self.done, "ok": self.ok}
+        return {"mode": self.mode, "steps": self.steps, "done": self.done, "ok": self.ok,
+                "features": sorted(self.features), "score": self.score,
+                "addresses": addresses(self.features, self.score)}
 
     def _set(self, sid, state, detail=""):
         for s in self.steps:
@@ -466,6 +542,8 @@ class Launch:
 
     # 1
     def step_services(self):
+        if not self.sim:
+            return "skip", "Not needed for GSPro alone"
         sb_port = cfg.get("server.port")
         started = False
         if not self.pc.port_open(sb_port):
@@ -481,7 +559,11 @@ class Launch:
                 args = ["cmd", "/c", str(path)] if IS_WIN and path.suffix.lower() in (".bat", ".cmd") else [str(path)]
                 self.pc.start(args, cwd=str(path.parent), console=True)
             started = True
-        names = setting("wait_for", ["server"]) or ["server"]
+        names = [n for n in (setting("wait_for", ["server"]) or ["server"])
+                 if not (n == "swingcam" and "camera" not in self.features)
+                 and not (n == "ipad" and "ipad" not in self.features)
+                 and not (n == "floor" and "floor" not in self.features)]
+        names = names or ["server"]
         ports = {n: cfg.get(n + ".port", None) for n in names}
         ports = {n: p for n, p in ports.items() if p}
         deadline = time.monotonic() + float(setting("services_timeout", 120))
@@ -520,6 +602,8 @@ class Launch:
 
     # 2
     def step_mode(self):
+        if not self.sim:
+            return "skip", "Not needed for GSPro alone"
         got = self.pc.post(self.sb + "/mode", {"mode": self.mode})
         if got.get("mode") != self.mode:
             return "fail", "The scoreboard said %r" % got
@@ -530,9 +614,13 @@ class Launch:
 
     # 3
     def step_screens(self):
-        wanted = windows_wanted()
+        page = tv_page(self.features, self.score)
+        save_data(pages={"tv": page} if page else {})
+        wanted = {n: w for n, w in windows_wanted().items()
+                  if (n == "floor" and "floor" in self.features) or (n == "tv" and page)
+                  or n not in ("floor", "tv")}
         if not wanted:
-            return "skip", "No screens set up"
+            return "skip", "No screens picked"
         displays = list_displays()
         chrome = find_exe(setting("chrome", ""), CHROME_GUESSES, "chrome")
         procs = None
@@ -546,6 +634,12 @@ class Launch:
             if procs is None:
                 procs = self.pc.processes()
             pids = page_pids(procs, w["url"])
+            if name == "tv":
+                # the TV shows one page: close it on another of its pages (picked differently last time)
+                others = [pid for other in {tv_page({"camera"})} | set(SCORE_VIEWS.values()) if other != w["url"]
+                          for pid in page_pids(procs, other) if pid not in pids]
+                for pid in others:
+                    self.pc.stop_pid(pid)
             if pids:
                 # open already, but maybe minimised or on another screen (Windows renumbers them on a restart)
                 did = self.pc.place_window(pids, d)
@@ -563,6 +657,8 @@ class Launch:
 
     # 4
     def step_gspro(self):
+        if "gspro" not in self.features:
+            return "skip", "Not picked"
         exe = find_exe(setting("gspro", ""), GSPRO_GUESSES)
         if self.pc.running("GSPro.exe"):
             return "done", "Already running"
@@ -596,12 +692,22 @@ class App:
                 "windows": {n: {**w, "resolved": (resolve_display(w["display"], displays) or {}).get("number")}
                             for n, w in wanted.items()},
                 "launch": self.launch.state() if self.launch else None,
-                "close_after": setting("close_after", 4)}
+                "close_after": setting("close_after", 4),
+                "features": list(FEATURES), "presets": PRESETS,
+                "last": load_saved().get("last"),
+                "net": address_check(),
+                "links": {f: addresses({f}, sc) for f, sc in
+                          (("camera", "scoreboard"), ("ipad", "scoreboard"), ("scoreboard", "scoreboard"))}
+                         | {"history": addresses({"scoreboard"}, "history")}}
 
-    def start_launch(self, mode):
+    def start_launch(self, mode, features=None, score="scoreboard"):
         if self.launch and not self.launch.done:
             return self.launch.state()
-        self.launch = Launch(mode, self.pc, log=lambda s: print("[launcher]", s, flush=True))
+        self.launch = Launch(mode, self.pc, log=lambda s: print("[launcher]", s, flush=True),
+                             features=features, score=score)
+        # remembered for "Last time", and the address the links were shown with
+        save_data(last={"features": sorted(self.launch.features), "score": self.launch.score, "mode": mode},
+                  address=address_check()["address"])
         threading.Thread(target=self.launch.run, daemon=True).start()
         return self.launch.state()
 
@@ -655,6 +761,8 @@ def make_handler(app):
                 return self._send((WEB / "launcher.html").read_bytes(), "text/html; charset=utf-8")
             if u.path == "/fonts/lexend.woff2":
                 return self._send((WEB / "fonts" / "lexend.woff2").read_bytes(), "font/woff2")
+            if u.path == "/qrcode.js":
+                return self._send((WEB / "qrcode.js").read_bytes(), "text/javascript; charset=utf-8")
             if u.path in ("/icon-192.png", "/icon-512.png"):
                 return self._send((WEB / u.path[1:]).read_bytes(), "image/png")
             if u.path == "/state":
@@ -672,7 +780,10 @@ def make_handler(app):
             if u.path == "/launch":
                 if body.get("mode") not in MODES:
                     return self._json({"error": "mode is play or range"}, 400)
-                return self._json(app.start_launch(body["mode"]))
+                feats = body.get("features")
+                if feats is not None and (not isinstance(feats, list) or not set(feats) <= set(FEATURES) or not feats):
+                    return self._json({"error": "features: a list of %s" % ", ".join(FEATURES)}, 400)
+                return self._json(app.start_launch(body["mode"], feats, body.get("score", "scoreboard")))
             if u.path == "/screens":
                 displays = list_displays()
                 choices = {k: screen_key(v, displays) for k, v in body.items() if k in windows_wanted()
@@ -721,6 +832,10 @@ def run_window(pc=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="The sim launcher (see the module docstring).")
     ap.add_argument("--mode", choices=MODES, help="launch straight into this mode, with no window")
+    ap.add_argument("--features", help="with --mode: what to start, e.g. gspro,floor,camera,ipad,scoreboard "
+                                       "(default: everything)")
+    ap.add_argument("--score", choices=sorted(SCORE_VIEWS), default="scoreboard",
+                    help="with --features: the scoreboard or the range history")
     ap.add_argument("--list-displays", action="store_true", help="name the screens")
     ap.add_argument("--identify", action="store_true", help="show each screen's number on it")
     ap.add_argument(KEEPER_FLAG, dest="keep", action="store_true",
@@ -752,7 +867,8 @@ def main(argv=None):
         time.sleep(9)
         return 0
     if a.mode:
-        result = Launch(a.mode, log=lambda s: print(s, flush=True)).run()
+        feats = [f.strip() for f in a.features.split(",")] if a.features else None
+        result = Launch(a.mode, log=lambda s: print(s, flush=True), features=feats, score=a.score).run()
         return 0 if result["ok"] else 1
     run_window()
     return 0

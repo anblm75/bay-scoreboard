@@ -124,11 +124,17 @@ tv_corner = "bottom-right"   # or "top-right", "bottom-left", "top-left"
 embed_url = ''
 
 [launcher]
-# The sim launcher (launcher.py, the desktop "Golf Sim" shortcut): asks Play or Range, then starts
-# the services, sets the mode, opens the floor and TV pages on their screens, and starts GSPro last.
+# The sim launcher (launcher.py, the desktop "Golf Sim" shortcut): asks what to start (GSPro, floor
+# projection, swing camera, iPad control, scoreboard or range history, each on its own; presets for
+# everything, range practice, just GSPro and last time) and Play or Range, then starts only that and
+# shows the addresses (with QR codes) of what is opened on another device.
 # `python launcher.py --list-displays` names the screens; the launcher's "Screens" button shows each
 # screen's number on the screen itself and saves the choice (local/launcher.json, over these).
 port = 7489              # the launcher's own window (this PC only)
+# The address the launcher shows for the scoreboard, camera and iPad pages: "" = this PC's address
+# now. Reserve one in the router (eero app: Settings > Network settings > Reservations & port
+# forwarding) and put it here, e.g. "192.168.4.108"; the launcher warns when the PC's address changes.
+address = ""
 # What starts the bay-ops services: the command the old "Start Sim" shortcut ran, relative to this
 # folder. Skipped when the scoreboard already answers (a second launch only switches the mode).
 services = ["..\\bay-ops\\start_managed.bat"]
