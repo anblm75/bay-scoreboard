@@ -166,3 +166,6 @@ display = "auto"
 [launcher.windows.tv]
 url = "/tv"
 display = "off"          # set once the TV has its own HDMI output
+[launcher.windows.camera]
+url = "/replay?tv"       # the swing camera alone: live, then each swing's replay (the iPad CAMERA tab picks)
+display = "off"          # a monitor just for the camera; when set, the TV keeps the scoreboard
